@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>strata</id>
+    <name>Strata</name>
+    <summary>Forensic engineering report workspace with live AI sync and Word export</summary>
+    <description>Manage forensic engineering jobs, upload job documents, sync live with your Analysis Module AI via Job ID, edit in a Word-style workspace, and export compiled .docx reports locally.</description>
+    <version>9.9.1</version>
+    <licence>agpl</licence>
+    <author>Strata</author>
+    <namespace>Strata</namespace>
+    <category>office</category>
+    <dependencies>
+        <nextcloud min-version="30" max-version="35"/>
+    </dependencies>
+</info>

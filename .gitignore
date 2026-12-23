@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.docx
+*.tpl.json
+*.save.json
+.env

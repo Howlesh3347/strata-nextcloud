@@ -1,0 +1,1 @@
+N=l$(date +%s); echo "set \$cache_tag \"$N\";" > /etc/nginx/includes/ds-cache.conf; D=/var/www/onlyoffice/documentserver/web-apps/apps/api/documents; sed "s/{{HASH_POSTFIX}}/$N/g" $D/api.js.tpl > $D/api.js; nginx -s reload 2>/dev/null; sleep 1

@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+	<id>deckfolders</id>
+	<name>Deck Folders</name>
+	<summary>Saves each Deck board and card as a real folder</summary>
+	<description>Pick a folder for a Deck board. Every card gets its own subfolder holding its attachments and description. Files dropped into a card's folder show up on the card.</description>
+	<version>1.0.1</version>
+	<licence>agpl</licence>
+	<author>Strata</author>
+	<namespace>DeckFolders</namespace>
+	<category>organization</category>
+	<bugs>https://github.com/Howlesh3347/strata-nextcloud/issues</bugs>
+	<dependencies>
+		<nextcloud min-version="33" max-version="35"/>
+	</dependencies>
+	<background-jobs>
+		<job>OCA\DeckFolders\Job\SyncJob</job>
+	</background-jobs>
+</info>
