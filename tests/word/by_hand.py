@@ -39,7 +39,10 @@ class Person:
         r = s.g.evaluate("""([t,sec,n])=>{const root=document.querySelector(sec?`#page [data-id="${sec}"],#page .${sec}`:'#page'),w=document.createTreeWalker(root,4);let x,l=[];while(x=w.nextNode()){if(!x.nodeValue.includes(t)||x.parentElement.closest('[data-gen],.sec.off,.blk.off,button'))continue;const i=x.nodeValue.indexOf(t),r=document.createRange();r.setStart(x,i);r.setEnd(x,i+t.length);if(r.getClientRects().length)l.push(r)}const r=l[n];if(!r)return null;r.startContainer.parentElement.scrollIntoView({block:'center'});const b=r.getClientRects()[0],e=[...r.getClientRects()].pop();return [b.left,b.top+b.height/2,e.right,e.top+e.height/2]}""", [t, sec, n])
         if not r: raise Exception('not on the page: ' + t)
         s.g.wait_for_timeout(60); return r
-    def sel(s, t, sec='', n=0): a = s.box(t, sec, n); m = s.g.mouse; m.move(a[0] + 1, a[1]); m.down(); m.move((a[0] + a[2]) / 2, a[3], steps=4); m.move(a[2] + 1, a[3], steps=4); m.up(); s.g.wait_for_timeout(60)
+    # not by dragging: while a button is down Playwright runs scripts in every frame, and that alone lets the editor take the keyboard
+    def sel(s, t, sec='', n=0):
+        a = s.box(t, sec, n); s.g.mouse.click(a[0] + 1, a[1])
+        s.g.evaluate("([x,y,X,Y])=>{const r=document.createRange(),a=document.caretPositionFromPoint(x+1,y),b=document.caretPositionFromPoint(X-1,Y);r.setStart(a.offsetNode,a.offset);r.setEnd(b.offsetNode,b.offset);const q=getSelection();q.removeAllRanges();q.addRange(r)}", a); s.g.wait_for_timeout(60)
     def type(s, t): s.g.keyboard.type(t, delay=12)
     def paste(s, t): s.g.evaluate("t=>navigator.clipboard.writeText(t)", t); s.g.keyboard.press('Control+v'); s.g.wait_for_timeout(150)
     def fill(s, a, b, sec='', n=0): s.sel(a, sec, n); s.type(b)
@@ -52,6 +55,12 @@ class Person:
         click(); s.g.wait_for_timeout(300)
         with s.g.expect_file_chooser() as f: s.g.click('.pk-pc')
         f.value.set_files(fs)
+    def window(s, fs, more=''):
+        g = s.g; g.click('.ph-open'); g.wait_for_timeout(500)
+        if more: g.click(more); g.wait_for_timeout(200)
+        g.set_input_files('.os-drop input', fs); g.click('.os-ok'); g.wait_for_timeout(600); until(g, "!document.querySelector('#st-obs.busy')"); g.wait_for_timeout(200)
+    def plus(s, i): t = s.g.locator('.og-it').nth(i); t.scroll_into_view_if_needed(); t.hover(); t.locator('.og-add').click(); s.g.wait_for_timeout(80)
+    def done(s): s.g.click('.ob-done'); until(s.g, "!document.querySelector('#st-obs')"); s.g.wait_for_timeout(300)
     def download(s):
         s.g.click('#ws-export-btn'); s.g.wait_for_timeout(200)
         with s.g.expect_download(timeout=150000) as d: s.g.click('#m-exp-word')
@@ -87,21 +96,24 @@ with sync_playwright() as p:
         print('--- pictures'); g.locator('figure[data-fig=fig1] img.base').scroll_into_view_if_needed(); a.files(lambda: g.locator('figure[data-fig=fig1] img.base').click(), [picture('front.png', 900, 600, 'navy')]); g.wait_for_timeout(1500)
         f2 = g.locator('figure[data-fig=fig2]'); a.files(lambda: f2.get_by_role('button', name='Choose a picture').click(), [picture('aerial.png', 1200, 700, 'darkgreen')]); g.wait_for_timeout(1500); f2.get_by_role('button', name='Add label').click(); f2.get_by_role('button', name='North mark').click()
         g.locator('.rail-go', has_text='Appendix A').click(); g.wait_for_timeout(700); P = [picture(f'p{i}.png', *((1600, 1200) if i % 2 else (1200, 1600)), '#%02x4060' % (i * 30)) for i in range(1, 7)]
-        a.files(lambda: g.click('.phbar [data-a=add]'), P); until(g, "/^6 of/.test(document.querySelector('.phbar .ph-say').textContent)"); g.click('.phbar [data-a=cut]'); g.wait_for_timeout(300); g.click('.phbar [data-a=cap]'); g.wait_for_timeout(300)
+        a.window(P); ok('what was typed under Observations is in the window', g.evaluate("[...document.querySelectorAll('.oc-cap')].map(x=>x.value)")[:3] == ['Crack to the wall.', 'Stain on the ceiling.', 'Gap at the door.'], g.evaluate("[...document.querySelectorAll('.oc-cap')].map(x=>x.value)"))
+        for q, ns in enumerate(((0, 1, 2), (3,), (4, 5))):
+            g.locator('.oc-cap').nth(q).click(); [a.plus(k) for k in ns]
+        a.done(); ok('numbers follow the photographs', [q for q in a.lines('obs') if '[' in q and q[:2] == 'n2'] == ['n2|Crack to the wall. [1-3]', 'n2|Stain on the ceiling. [4]', 'n2|Gap at the door. [5-6]'], a.lines('obs'))
         ok('captions follow the observations', [re.sub(r'\s+', ' ', q).split('|')[1] for q in a.lines('app-a') if 'Photograph' in q] == ['Photograph 1: Crack to the wall.', 'Photograph 2: Crack to the wall.', 'Photograph 3: Crack to the wall.', 'Photograph 4: Stain on the ceiling.', 'Photograph 5: Gap at the door.', 'Photograph 6: Gap at the door.'], a.lines('app-a'))
-        k = "document.querySelectorAll('.phtb .wimg')[%d].style.backgroundImage"; one, two = g.evaluate(k % 0), g.evaluate(k % 1); g.locator('.phtb .wimg').nth(0).drag_to(g.locator('.phtb .wimg').nth(1)); g.wait_for_timeout(400); ok('dragging swaps two photographs', g.evaluate(k % 0) == two and g.evaluate(k % 1) == one)
-        w0 = g.evaluate("document.querySelectorAll('.phtb .wimg')[2].style.aspectRatio"); x = g.locator('.phtb .wimg').nth(2); x.hover(); g.wait_for_timeout(300); g.click('#phctl [data-a=turn]'); g.wait_for_timeout(2000); w1 = g.evaluate("document.querySelectorAll('.phtb .wimg')[2].style.aspectRatio"); ok('a photograph can be turned', w0.split(' / ') == w1.split(' / ')[::-1], (w0, w1))
+        k = "document.querySelectorAll('.phtb .wimg')[%d].style.backgroundImage"; one, two = g.evaluate(k % 0), g.evaluate(k % 1); g.locator('.phtb .wimg').nth(0).click(); g.wait_for_timeout(500); g.locator('.oc-t').nth(1).drag_to(g.locator('.oc-t').nth(0)); a.done(); ok('dragging changes the order', g.evaluate(k % 0) == two and g.evaluate(k % 1) == one)
+        r = "document.querySelectorAll('.phtb .wimg')[2].style.aspectRatio"; w0 = g.evaluate(r); g.locator('.phtb .wimg').nth(2).click(); g.wait_for_timeout(500); g.click('.ov-turn'); g.wait_for_timeout(1500); a.done(); w1 = g.evaluate(r); ok('a photograph can be turned', w0.split(' / ') == w1.split(' / ')[::-1], (w0, w1))
         g.locator('p.drawhere').scroll_into_view_if_needed(); a.files(lambda: g.locator('p.drawhere').click(), [picture('plan.png', 1000, 1400, 'gray')]); g.wait_for_timeout(1500); a.part('Appendix C'); a.part('Document Review'); a.idle(); d = a.download(); ph = d.photos(); rows = ph.findall(W + 'tr')
         ok('six photographs and captions in Word', len(rows) == 12 and all(r.find('.//' + W + 'drawing') is not None for r in rows[::2]), len(rows)); ok('numbered through', [re.search(r'Photograph (\d+)', d.txt(r))[1] for r in rows[1::2]] == list('123456'), [d.txt(r) for r in rows[1::2]])
         hs = [int(e.get('cy')) for r in rows[::2] for e in r.iter(WP + 'extent')]; ok('photographs fit their rows', all(h <= 5670 * 635 for h in hs), hs); ids = [e.get('id') for e in d.b.iter(WP + 'docPr')]; ph_ids = [e.get('id') for e in ph.iter(WP + 'docPr')]; ok('every photograph has an id of its own', len(set(ph_ids)) == len(ph_ids), ph_ids)
         ok('starts on a page of its own', rows[0].find('.//' + W + 'pageBreakBefore') is not None); last = [e for e in d.b if e.tag == W + 'p'][-1]; ok('no empty pages at the end', last.find('.//' + W + 'drawing') is not None)
         toc = [q for q in d.paras() if re.match(r'(\d+\.|APPENDIX [A-C]).*\D\d+$', q)]; ok('contents list', any(q.startswith('APPENDIX B') for q in toc) and not any('APPENDIX C' in q or 'Document Review' in q for q in toc), toc); ok('the drawing is in, its placeholder gone', not any('XPutDrawing' in q for q in d.paras()))
-        x = g.locator('.phtb .wimg').nth(5); x.scroll_into_view_if_needed(); x.hover(); g.wait_for_timeout(300); g.click('#phctl [data-a=rm]'); g.wait_for_timeout(300); g.click('.phbar [data-a=cut]'); a.idle(); d = a.download(); ok('taking one out again', len(d.photos().findall(W + 'tr')) == 10); a.idle()
+        g.locator('.phtb .wimg').nth(5).click(); g.wait_for_timeout(500); g.locator('.oc-t').nth(5).hover(); g.locator('.oc-x').nth(5).click(); a.done(); a.idle(); d = a.download(); ok('taking one out again', len(d.photos().findall(W + 'tr')) == 10); a.idle()
         ok('the two layers say the same', not g.evaluate("StrataDebug().behind"))
         if os.environ.get('STRATA_USER2'):
             print('--- two people'); m = Person(p, 'STRATA_USER2', 'STRATA_PASS2'); m.open(a.j); a.line('First paragraph.', 's-disc'); a.type('Changed by one.'); m.line('Third paragraph.', 's-disc'); m.type('Changed by two.'); a.idle(); m.idle(); g.wait_for_timeout(9000); a.idle(); m.idle()
             for q, who in ((a, 'one'), (m, 'two')): ok(f'both changes with {who}', all('n|Changed by %s.' % z in q.lines('disc') for z in ('one', 'two')), q.lines('disc'))
-            m.files(lambda: m.g.locator('.phtb .wimg').nth(0).hover() or m.g.click('#phctl [data-a=rep]'), [picture('new.png', 800, 600, 'purple')]); m.g.wait_for_timeout(2500); ok('pictures of both are kept', m.g.evaluate("document.querySelectorAll('.phtb .wimg.has').length") == 5); ok('no script errors (two)', not m.errs, m.errs); m.b.close()
+            m.window([picture('new.png', 800, 600, 'purple')], '.ob-more'); m.g.locator('.oc-cap').nth(0).click(); m.plus(5 if m.g.locator('.og-it').count() == 6 else 6); m.done(); m.idle(); g.wait_for_timeout(6000); a.idle(); ok('a colleague sees the new photograph', g.evaluate("document.querySelectorAll('.phtb .wimg.has').length") == 6, [q.g.evaluate("[document.querySelectorAll('.phtb .wimg.has').length,StrataObsDebug()&&StrataObsDebug().ph.length,document.querySelector('#ws-status').textContent]") for q in (a, m)]); ok('no script errors (two)', not m.errs, m.errs); m.b.close()
         ok('no script errors', not a.errs, a.errs)
     finally:
         for j in set(made): a.api('DELETE', '/jobs/' + j)

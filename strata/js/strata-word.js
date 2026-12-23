@@ -670,6 +670,7 @@
     newPid: newPid,
     checkTemplate: checkTemplate,
     exportWord: exportWord,
-    firmText: firmText
+    firmText: firmText,
+    unzip: unzip
   };
 })(window);

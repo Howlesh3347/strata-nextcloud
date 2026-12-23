@@ -527,13 +527,14 @@ class Engine {
         // Segoe UI only exists on Windows. The editor's copy uses Selawik, the free font made to the same measurements,
         // so lines and pages break where they do in Word. The report itself keeps Segoe UI.
         foreach ($d->raw as $n => $b) {
-            if (preg_match('~^word/(document|header\d*|footer\d*|styles|numbering|fontTable|theme/theme\d+)\.xml$~', $n) && str_contains($b, '="Segoe UI')) {
+            if (preg_match('~^word/(document|header\d*|footer\d*|styles|numbering|fontTable|theme/theme\d+)\.xml$~', $n) && (str_contains($b, '="Segoe UI') || str_contains($b, 'w:val="yellow"'))) {
                 $d->put($n, self::fonts($b, false));
             }
         }
         self::leaveOut($d, $marks, $off);
         self::easeForEditor($d, $picture);
-        self::unmark($d, $spans);
+        // in the editor the letter colour says it: green, orange or red. Yellow is left for choices still to be made
+        self::unmark($d, $spans, true);
         $id = 990000000;
         foreach ($d->textParts() as $part) {
             foreach (Docx::all($d->xml($part), 'p') as $p) {
@@ -552,11 +553,11 @@ class Engine {
     }
 
     /** The template marks what to check in yellow. Once a value is sure (green), its yellow goes. */
-    public static function unmark(Docx $d, array $spans): void {
+    public static function unmark(Docx $d, array $spans, bool $coloured = false): void {
         foreach ($d->textParts() as $part) {
             foreach (Docx::all($d->xml($part), 'p') as $p) {
                 foreach ($spans[Docx::pid($p)] ?? [] as $s) {
-                    if (($s[3] ?? '') !== 'g' || !str_starts_with((string)$s[2], 'st:f:')) {
+                    if ($coloured ? ($s[3] ?? '') === '' : ($s[3] ?? '') !== 'g' || !str_starts_with((string)$s[2], 'st:f:')) {
                         continue;
                     }
                     $sl = Para::slots($p);
@@ -582,6 +583,9 @@ class Engine {
     private static function fonts(string $xml, bool $back): string {
         $a = ['="Segoe UI"', '="Segoe UI Semibold"', '="Segoe UI Light"', '="Segoe UI Semilight"'];
         $b = ['="Selawik"', '="Selawik Semibold"', '="Selawik Light"', '="Selawik Semilight"'];
+        // yellow behind white text cannot be read when the editor is set to dark: its copy uses the darker yellow
+        $a[] = '<w:highlight w:val="yellow"/>';
+        $b[] = '<w:highlight w:val="darkYellow"/>';
         return $back ? str_replace($b, $a, $xml) : str_replace($a, $b, $xml);
     }
 
@@ -860,6 +864,8 @@ class Engine {
             foreach ($x->attributes ?? [] as $at) {
                 if (str_starts_with($at->value, 'Selawik')) {
                     $at->value = str_replace('Selawik', 'Segoe UI', $at->value);
+                } elseif ($at->value === 'darkYellow' && $x->localName === 'highlight') {
+                    $at->value = 'yellow';
                 }
             }
         }
@@ -1794,6 +1800,40 @@ class Engine {
         if (!$runs) {
             return false;
         }
+        // marks this place has none of itself are copied from the template's other pictures
+        foreach (count($proto) < 4 && $labels ? Docx::all($tpl->xml($part), 'AlternateContent', Docx::MC) : [] as $ac) {
+            $geom = Docx::all($ac, 'prstGeom', Docx::A)[0] ?? null;
+            if (Docx::all($ac, 'pic', $PIC) || !Docx::up($ac, 'p') || !Docx::all($ac, 'anchor', $WP)) {
+                continue;
+            }
+            $group = $ac->getElementsByTagNameNS('http://schemas.microsoft.com/office/word/2010/wordprocessingGroup', 'wgp')->length > 0;
+            $text = $ac->getElementsByTagNameNS('http://schemas.microsoft.com/office/word/2010/wordprocessingShape', 'txbx')->length > 0;
+            $red = str_contains($ac->ownerDocument->saveXML($ac), 'FF0000');
+            $kind = match (true) {
+                $group => str_contains($ac->textContent, 'North') ? 'north' : '',
+                $geom?->getAttribute('prst') === 'straightConnector1' && $red => 'line',
+                $geom?->getAttribute('prst') === 'rect' && !$text && $red && Docx::all($ac, 'prstDash', Docx::A) => 'box',
+                default => '',
+            };
+            if ($kind !== '') {
+                $proto[$kind] ??= $ac;
+            }
+        }
+        // the label is the one that stands with an arrow and an outline: the aerial's
+        if ($labels && !isset($proto['label'])) {
+            foreach (Docx::all($tpl->xml($part), 'p') as $q) {
+                if (Docx::up($q, 'Fallback', Docx::MC) || !Docx::all($q, 'pic', $PIC)) {
+                    continue;
+                }
+                foreach (Docx::kids($q) as $k) {
+                    foreach (Docx::all($k, 'AlternateContent', Docx::MC) as $ac) {
+                        if (!Docx::all($ac, 'pic', $PIC) && $ac->getElementsByTagNameNS('http://schemas.microsoft.com/office/word/2010/wordprocessingShape', 'txbx')->length > 0 && !$ac->getElementsByTagNameNS('http://schemas.microsoft.com/office/word/2010/wordprocessingGroup', 'wgp')->length) {
+                            $proto['label'] ??= $ac;
+                        }
+                    }
+                }
+            }
+        }
         foreach (Docx::kids($p) as $k) {
             if (Docx::all($k, 'drawing') || Docx::all($k, 'AlternateContent', Docx::MC) || Docx::all($k, 'pict')) {
                 Docx::drop($k);
@@ -1848,12 +1888,24 @@ class Engine {
             $cx = $col;
             $cy = $cx * $ch / $cw;
         }
-        if ($cy > $tall) {
+        $cell = null;
+        if ($row && Docx::val($row, 'hRule') === 'exact') {
+            // a photograph fills the height of its row; the row itself never changes size
+            $tc = Docx::up($p, 'tc');
+            $cell = max(1, ((int)Docx::val(Docx::kid(Docx::kid($tc, 'tcPr'), 'tcW'), 'w') ?: 10070) - 216) * 635;
+            $cy = $tall;
+            $cx = $cy * $cw / $ch;
+            if ($cx > $cell) {
+                $cy = $cy * $cell / $cx;
+                $cx = $cell;
+            }
+        } elseif ($cy > $tall) {
             $cx = $cx * $tall / $cy;
             $cy = $tall;
         }
         $size($box, $cx, $cy);
         $jc = Docx::val(Docx::kid(Docx::kid($p, 'pPr'), 'jc'));
+        $col = $cell ?? $col;
         $x0 = $jc === 'center' ? ($col - $cx) / 2 : ($jc === 'right' ? $col - $cx : 0);
         $k = $cx / $cw;
         $X = static fn ($v) => $x0 + ((float)$v - $crop[0] * $w0) * $k;
@@ -1907,7 +1959,21 @@ class Engine {
         };
         foreach ($labels as $L) {
             $t = $L['t'] ?? '';
-            if ($t === 'box' && ($an = $put('box'))) {
+            // a mark on a part that was cropped away stays away
+            $mx = $X($L['ax'] ?? $L['cx'] ?? $L['x'] ?? 0);
+            $my = $Y($L['ay'] ?? $L['cy'] ?? $L['y'] ?? 0);
+            if ($cell && ($mx < $x0 - 1000 || $mx > $x0 + $cx + 1000 || $my < -1000 || $my > $cy + 1000)) {
+                continue;
+            }
+            if ($t === 'arrow' && ($ln = $put('line'))) {
+                [$sx, $sy, $tx, $ty] = [$X($L['x']), $Y($L['y']), $X($L['ax']), $Y($L['ay'])];
+                $pos($ln, min($sx, $tx), min($sy, $ty));
+                $size($ln, max(1, abs($tx - $sx)), max(1, abs($ty - $sy)));
+                $turn($ln, ['flipH' => $tx < $sx ? 1 : 0, 'flipV' => $ty < $sy ? 1 : 0, 'rot' => 0]);
+            } elseif (($t === 'box' || $t === 'circle') && ($an = $put('box'))) {
+                if ($t === 'circle') {
+                    (Docx::all($an, 'prstGeom', Docx::A)[0] ?? null)?->setAttribute('prst', 'ellipse');
+                }
                 $w = max(1, $L['w'] * $k);
                 $h = max(1, $L['h'] * $k);
                 $pos($an, $X($L['cx']) - $w / 2, $Y($L['cy']) - $h / 2);
@@ -1950,6 +2016,35 @@ class Engine {
         return true;
     }
 
+    /** The words behind the number that Word counts itself. The number and the look of the line stay. */
+    private static function afterNumber(\DOMElement $p, string $text): bool {
+        $after = null;
+        foreach (Docx::kids($p) as $r) {
+            if ($after === null) {
+                if (Docx::val(Docx::kid($r, 'fldChar'), 'fldCharType') === 'end') {
+                    $after = [];
+                }
+                continue;
+            }
+            $after[] = $r;
+        }
+        if (!$after || preg_replace('/\s+/u', ' ', implode('', array_map(static fn ($r) => implode('', array_map(static fn ($t) => $t->textContent, Docx::all($r, 't'))), $after))) === $text) {
+            return false;
+        }
+        $first = null;
+        foreach ($after as $r) {
+            if (!$first && Docx::is($r, 'r') && Docx::kid($r, 't')) {
+                $first = $r;
+                foreach (Docx::kids($r, 't') as $i => $t) {
+                    Docx::setT($t, $i ? '' : $text);
+                }
+            } elseif (Docx::is($r, 'r') || Docx::is($r, 'sdt') || Docx::is($r, 'proofErr')) {
+                Docx::drop($r);
+            }
+        }
+        return $first !== null;
+    }
+
     private static function para(Docx $d, string $pid): ?\DOMElement {
         foreach (Docx::all($d->xml('word/document.xml'), 'p') as $x) {
             if (Docx::pid($x) === $pid && !Docx::up($x, 'Fallback', Docx::MC)) {
@@ -1957,6 +2052,55 @@ class Engine {
             }
         }
         return null;
+    }
+
+    /**
+     * Put the good copy of a picture in, cut to the part that shows. Its size, place and marks stay as they are, also when
+     * they were changed in Word.
+     * @param callable(): ?array{0:string,1:string,2:int,3:int} $get bytes, type, width, height
+     */
+    public static function crisp(Docx $d, string $pid, callable $get): void {
+        $p = self::para($d, $pid);
+        $pics = $p ? Docx::all($p, 'pic', 'http://schemas.openxmlformats.org/drawingml/2006/picture') : [];
+        if (count($pics) !== 1 || !function_exists('imagecreatefromstring')) {
+            return;
+        }
+        $fill = Docx::kid($pics[0], 'blipFill', 'http://schemas.openxmlformats.org/drawingml/2006/picture');
+        $blip = Docx::all($pics[0], 'blip', Docx::A)[0] ?? null;
+        $ext = Docx::kid(Docx::all($pics[0], 'xfrm', Docx::A)[0] ?? null, 'ext', Docx::A);
+        $img = $fill && $blip && $ext ? $get() : null;
+        if (!$img || $img[2] * $img[3] > 45000000) {
+            return;
+        }
+        $r = Docx::kid($fill, 'srcRect', Docx::A);
+        $c = array_map(static fn ($k) => max(0, min(0.99, (int)($r?->getAttribute($k) ?: 0) / 100000)), ['l' => 'l', 't' => 't', 'r' => 'r', 'b' => 'b']);
+        [$sx, $sy] = [(int)round($c['l'] * $img[2]), (int)round($c['t'] * $img[3])];
+        $sw = max(1, (int)round((1 - $c['l'] - $c['r']) * $img[2]));
+        $sh = max(1, (int)round((1 - $c['t'] - $c['b']) * $img[3]));
+        $k = min(1, (int)$ext->getAttribute('cx') / 914400 * 300 / $sw);
+        if ($k > 0.97 && !array_filter($c) && $img[1] === 'jpg' && strlen($img[0]) < 1200000) {
+            $out = $img[0];
+        } else {
+            $im = @imagecreatefromstring($img[0]);
+            if (!$im) {
+                return;
+            }
+            [$w, $h] = [max(1, (int)round($sw * $k)), max(1, (int)round($sh * $k))];
+            $to = imagecreatetruecolor($w, $h);
+            imagefill($to, 0, 0, imagecolorallocate($to, 255, 255, 255));
+            imagecopyresampled($to, $im, 0, 0, $sx, $sy, $w, $h, $sw, $sh);
+            imageinterlace($to, false);
+            ob_start();
+            imagejpeg($to, null, 88);
+            $out = (string)ob_get_clean();
+            imagedestroy($im);
+            imagedestroy($to);
+            if ($r) {
+                Docx::drop($r);
+            }
+        }
+        $blip->setAttributeNS(Docx::R, 'r:embed', $d->addPicture('word/document.xml', $out, 'jpg'));
+        $d->touch('word/document.xml');
     }
 
     public static function hasPicture(Docx $m, string $pid): bool {
@@ -1996,10 +2140,10 @@ class Engine {
     /**
      * The photo table has the rows Strata shows: rows that are not used go, extra ones are made like the last, and the
      * photographs are numbered through. Rows an engineer added in Word themselves are left alone.
-     * @param list<array{0:string,1:string}> $want paragraph ids of each picture and its caption, in order
+     * @param list<array{0:string,1:string,2?:string}> $want paragraph ids of each picture and its caption, in order, and the caption
      */
     public static function photoRows(Docx $m, array $want): void {
-        $want = array_values(array_filter($want, static fn ($x) => is_array($x) && count($x) === 2 && preg_match('/^[0-9A-F]{8}$/', (string)$x[0]) && preg_match('/^[0-9A-F]{8}$/', (string)$x[1])));
+        $want = array_values(array_filter($want, static fn ($x) => is_array($x) && count($x) >= 2 && preg_match('/^[0-9A-F]{8}$/', (string)$x[0]) && preg_match('/^[0-9A-F]{8}$/', (string)$x[1])));
         if (!$want) {
             return;
         }
@@ -2021,7 +2165,8 @@ class Engine {
         }
         $keep = [];
         $last = null;
-        foreach ($want as [$a, $b]) {
+        foreach ($want as $w) {
+            [$a, $b] = $w;
             if (!isset($row[$a], $row[$b])) {
                 if (!$last) {
                     continue;
@@ -2041,6 +2186,20 @@ class Engine {
                 [$row[$a], $row[$b]] = $new;
                 $m->touch('word/document.xml');
             }
+            if (is_string($w[2] ?? null) && trim($w[2]) !== '') {
+                foreach (Docx::all($row[$b], 'p') as $p) {
+                    if (Docx::pid($p) === $b && self::afterNumber($p, ': ' . Para::norm($w[2]))) {
+                        $m->touch('word/document.xml');
+                    }
+                }
+            }
+            // in the order of the page, caption straight below its picture
+            foreach ([[$row[$a], $last[1] ?? null], [$row[$b], $row[$a]]] as [$tr, $up]) {
+                if ($up && $tr !== $up && $up->parentNode === $tr->parentNode && !(Docx::next($up)?->isSameNode($tr))) {
+                    Docx::after($tr, $up);
+                    $m->touch('word/document.xml');
+                }
+            }
             $last = [$row[$a], $row[$b]];
             $keep[] = $last[0];
             $keep[] = $last[1];
@@ -2048,8 +2207,36 @@ class Engine {
         // rows are taken out in pairs: a picture row with the caption row below it
         $rows = Docx::kids($tbl, 'tr');
         $caption = static fn (?\DOMElement $r): bool => $r && preg_match('/SEQ\s+Photo\b/i', implode('', array_map(static fn ($n) => $n->textContent, Docx::all($r, 'instrText')))) === 1;
+        // a caption that lost its number gets a new one, made like the others
+        $like = null;
+        foreach ($keep as $i => $tr) {
+            $like ??= $i % 2 && $caption($tr) ? $tr : null;
+        }
+        foreach ($like ? $keep : [] as $i => $tr) {
+            if ($i % 2 === 0 || $caption($tr) || $tr === $keep[$i - 1]) {
+                continue;
+            }
+            foreach ($want as $x) {
+                if (($row[$x[1]] ?? null) !== $tr) {
+                    continue;
+                }
+                $new = $like->cloneNode(true);
+                foreach (Docx::all($new, 'p') as $j => $p) {
+                    Docx::setPid($p, $j ? Docx::newPid() : (string)$x[1]);
+                    if (!$j && is_string($x[2] ?? null) && trim($x[2]) !== '') {
+                        self::afterNumber($p, ': ' . Para::norm($x[2]));
+                    }
+                }
+                Docx::after($new, $tr);
+                Docx::drop($tr);
+                $keep[$i] = $row[$x[1]] = $new;
+                $m->touch('word/document.xml');
+            }
+        }
+        // rows that were already gone from the page when the Word file was made are left empty there
+        $empty = static fn (\DOMElement $r): bool => trim($r->textContent) === '' && !Docx::all($r, 'drawing') && !Docx::all($r, 'pict');
         for ($i = 0; $i + 1 < count($rows); $i++) {
-            if (!in_array($rows[$i], $keep, true) && !in_array($rows[$i + 1], $keep, true) && !$caption($rows[$i]) && $caption($rows[$i + 1])) {
+            if (!in_array($rows[$i], $keep, true) && !in_array($rows[$i + 1], $keep, true) && !$caption($rows[$i]) && ($caption($rows[$i + 1]) || ($empty($rows[$i]) && $empty($rows[$i + 1])))) {
                 Docx::drop($rows[$i]);
                 Docx::drop($rows[$i + 1]);
                 $m->touch('word/document.xml');

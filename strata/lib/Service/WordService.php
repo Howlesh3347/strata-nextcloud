@@ -19,7 +19,7 @@ class WordService {
     private const KEEP_VIEWS = 172800;
     private const KEEP_VIEWS_LONG = 3600;
     /** Change this whenever strata-editor-plugin changes: browsers and Cloudflare keep a copy per address. */
-    private const LINK_VERSION = '9.9.0-s3';
+    private const LINK_VERSION = '9.10.0-s1';
 
     public function __construct(
         private IDBConnection $db,
@@ -323,7 +323,8 @@ class WordService {
             $spec = $job['fill']['fig'][$id] ?? null;
             $st = is_array($own[$id] ?? null) ? $own[$id] : [];
             if (!empty($st['img'])) {
-                $spec = ['img' => $st['img']];
+                // the light copy is enough for the editor; the finished report gets the good one (see crisp)
+                $spec = ['img' => is_string($st['lo'] ?? null) && $st['lo'] !== '' ? $st['lo'] : $st['img']];
             }
             if ($pid && empty($spec['img']) && isset($d['figs'][$id])) {
                 // taken away again: the template's own placeholder comes back
@@ -347,12 +348,14 @@ class WordService {
             $crop = $st['crop'] ?? $spec['crop'] ?? [0, 0, 1, 1];
             $crop = count($crop) === 4 && $crop[2] - $crop[0] > 0.01 && $crop[3] - $crop[1] > 0.01 ? array_map('floatval', array_values($crop)) : [0, 0, 1, 1];
             $labels = array_values(array_filter($st['labels'] ?? $spec['labels'] ?? [], 'is_array'));
+            // marks are measured on the good copy
+            [$iw, $ih] = !empty($st['img']) && (int)($st['w'] ?? 0) > 0 && (int)($st['h'] ?? 0) > 0 ? [(int)$st['w'], (int)$st['h']] : [$img[2], $img[3]];
             $sig = sha1($img[0] . json_encode([$crop, $labels]));
             if (($d['figs'][$id] ?? '') === $sig && Engine::hasPicture($m, (string)$pid)) {
                 $d['figq'][$id] = $quick . $sig;
                 continue;
             }
-            if (Engine::figure($m, $tpl, (string)$pid, $img[0], $img[1], $img[2], $img[3], $crop, $labels, $log)) {
+            if (Engine::figure($m, $tpl, (string)$pid, $img[0], $img[1], $iw, $ih, $crop, $labels, $log)) {
                 $d['figs'][$id] = $sig;
                 $d['figq'][$id] = $quick . $sig;
             }
@@ -360,6 +363,7 @@ class WordService {
         if (!$m->changed()) {
             return $master;
         }
+        $m->sweep();
         $new = $m->bytes();
         $this->storage->putWord($jobId, self::f($slot, 'previous'), $master);
         $this->storage->putWord($jobId, self::f($slot, 'master'), $new);
@@ -649,6 +653,27 @@ class WordService {
 
     // ---- the finished file ----
 
+    /** The report that goes out has each picture in good quality: only the part that shows, at 300 dots per inch. */
+    private function crisp(array $job, array $data, Docx $d): void {
+        $own = is_array($job['state']['fig'] ?? null) ? $job['state']['fig'] : [];
+        $slot = $job['slot_id'];
+        $page = (string)($this->jobs->jobTemplate($job['id'], $slot)['processed']['page'] ?? '');
+        preg_match_all('/<figure[^>]*data-fig="([^"]+)"[^>]*data-wp="(\d+)"/', $page, $mm, PREG_SET_ORDER);
+        $place = array_column($mm, 2, 1);
+        foreach (array_keys($own + ($job['fill']['fig'] ?? [])) as $id) {
+            $id = (string)$id;
+            $url = $own[$id]['img'] ?? $job['fill']['fig'][$id]['img'] ?? null;
+            $pid = preg_match('/^w(\d+)$/', $id, $x) ? ($data['wp'][$x[1]] ?? null) : (preg_match('/^[0-9A-F]{8}$/', $id) ? $id : ($data['wp'][$place[$id] ?? -1] ?? null));
+            if (!$pid || !is_string($url) || !isset($data['figs'][$id])) {
+                continue;
+            }
+            $src = null;
+            Engine::crisp($d, (string)$pid, function () use (&$src, $job, $url) {
+                return $src ??= $this->image($job['id'], $url);
+            });
+        }
+    }
+
     /** @param string[] $off sections to take out for good in this copy */
     public function finished(array $job, array $off, array $values = [], array $groups = [], array $pages = []): string {
         [$jobId, $slot] = [$job['id'], $job['slot_id']];
@@ -663,8 +688,10 @@ class WordService {
                 $this->save($jobId, $slot, $r['data']);
             }
             $d = Docx::load($new);
+            $this->crisp($job, $r['data'], $d);
             Engine::leaveOut($d, $r['data']['marks'], $off);
             Engine::contents($d, array_filter($pages, 'is_int'));
+            $d->sweep();
             return $d->bytes();
         });
     }

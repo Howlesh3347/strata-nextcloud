@@ -5,7 +5,7 @@ $displayName = (string)($_['displayName'] ?? $uid);
 $isAdmin = !empty($_['isAdmin']);
 $initialJobId = (string)($_['initialJobId'] ?? '');
 $standalone = !empty($_['standalone']);
-$appVersion = (string)($_['appVersion'] ?? '9.9.1');
+$appVersion = (string)($_['appVersion'] ?? '9.10.0');
 ?>
 <div id="strata-root"
      class="strata-shell<?php echo $standalone ? ' strata-standalone' : ''; ?>"
@@ -14,7 +14,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.9.1');
      data-admin="<?php echo $isAdmin ? '1' : '0'; ?>"
      data-initial-job="<?php p($initialJobId); ?>"
      data-version="<?php p($appVersion); ?>"
-     data-word="<?php echo !empty($_['word']) ? '1' : '0'; ?>" data-deck="<?php echo !empty($_['deck']) ? '1' : '0'; ?>"
+     data-word="<?php echo !empty($_['word']) ? '1' : '0'; ?>" data-word-url="<?php p((string)($_['wordUrl'] ?? '')); ?>" data-deck="<?php echo !empty($_['deck']) ? '1' : '0'; ?>"
      data-initial-card="<?php p((string)($_['initialCardId'] ?? '0')); ?>">
   <aside class="st-nav" aria-label="Strata navigation">
     <div class="st-brand">
@@ -228,7 +228,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.9.1');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values (green = sure, orange = check, red = missing) and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs…</strong> takes them all at once, and <strong>Captions from Observations</strong> uses the photo numbers there, such as [1-4].</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
           </div>
@@ -260,7 +260,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.9.1');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs…</strong> takes them all at once, and <strong>Captions from Observations</strong> uses the photo numbers there, such as [1-4].</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
           </div>
@@ -291,7 +291,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.9.1');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs…</strong> takes them all at once, and <strong>Captions from Observations</strong> uses the photo numbers there, such as [1-4].</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
           </div>
@@ -328,7 +328,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.9.1');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs…</strong> takes them all at once, and <strong>Captions from Observations</strong> uses the photo numbers there, such as [1-4].</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
           </div>

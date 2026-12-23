@@ -12,6 +12,7 @@
     var $ = A.$, $$ = A.$$, page = A.page, esc = A.esc;
     var box = $('#ws-word'), stage = $('#ww-stage'), cover = $('#ww-cover'), bar = $('#pbar');
     var on = false, front = false, ready = false, editor = null, frame = null, src = null, origin = '', key = '', holder = null, seq = 0;
+    var next = null, touched = 0; // the copy being made ready behind the one in use
     var META = null, DOC = null, seen = {}, ignore = {}, missing = {}, canPush = false, syncing = false, again = false, justStarted = false;
     var backTo = '', openSig = '', viewOff = {}, nextOff = [], askOff = [], waits = {}, asks = 0, caret = null, menuEls = {}, opening = 0, wantGo = null, reopenT = 0, lastErr = '';
 
@@ -102,11 +103,14 @@
     global.addEventListener('message', function (e) {
       var m = e.data;
       if (!m || m.strata !== 1 || !origin || e.origin !== origin) return;
-      var f = holder && $('iframe', holder);
-      // only the plugin inside the editor we opened
-      try { if (!f || e.source.parent !== f.contentWindow) return; } catch (x) { return; }
+      var f = holder && $('iframe', holder), g = next && $('iframe', next.holder), from = null;
+      // only the plugin inside an editor we opened
+      try { from = e.source.parent; if (!$$('iframe', stage).some(function (i) { return i.contentWindow === from; })) return; } catch (x) { return; }
       if (m.t === 'reply') { if (waits[m.id]) waits[m.id](m); return; }
+      if (g && from === g.contentWindow) { if (m.t === 'doc') { next.src = e.source; next.frame = g; next.doc = m; whenQuiet(next); } return; }
+      if (!f || from !== f.contentWindow) return;
       src = e.source; frame = f;
+      if (/^(caret|press|scroll|doc|choice)$/.test(m.t)) touched = Date.now();
       if (m.t === 'doc') onDoc(m);
       else if (!front && /^(hover|unhover|press|scroll|caret|choice)$/.test(m.t)) return;
       else if (m.t === 'hover') onHover(m);
@@ -134,6 +138,10 @@
         if (l.r && l.el.contains(l.r.startContainer)) { var q = global.getSelection(); q.removeAllRanges(); q.addRange(l.r); }
       }, 0);
     });
+
+    /* Better still: the browser does not let the editor take the keyboard by itself at all. This has to be on the frame before
+       it goes into the page, and the editor makes its own frame. Clicking in it, or handing it over on purpose, still works. */
+    function noGrab(h) { h.replaceChild = function (n, o) { if (n.tagName === 'IFRAME') n.allow = (n.allow ? n.allow.replace(/;?\s*$/, '; ') : '') + "focus-without-user-activation 'none'"; return Node.prototype.replaceChild.call(h, n, o); }; }
 
     // ---- opening ----
     function setCover(t, bad) { cover.hidden = !t; cover.classList.toggle('bad', !!bad); $('#ww-cover-t').textContent = t || ''; $('#ww-retry').hidden = !bad; }
@@ -172,25 +180,24 @@
     }
     function open(fresh) {
       if (!A.job() || !A.tpl() || !A.tpl().processed) return Promise.resolve();
-      var me = ++opening, first = !editor;
-      if (first) setCover('Opening the Word file…'); else setCover('Updating the report…');
-      box.classList.toggle('swap', !first);
+      var me = ++opening, first = !editor, behind1 = !first && ready, sig = '';
+      if (!behind1) setCover('Opening the Word file…');
       return A.api('GET', jobUrl()).then(function (m) { return m.exists ? m : start(); }).then(function (m) {
         if (me !== opening) return null;
         META = m; META.wp = m.wp || {}; META.spans = m.spans || {};
-        askOff = offList().slice(); openSig = figSig();
+        askOff = offList().slice(); sig = figSig(); if (!behind1) openSig = sig;
         return A.api('POST', jobUrl('/open'), { spans: spansNow(), values: valuesNow(), groups: groupsNow(), off: askOff, fresh: !!fresh });
       }).then(function (o) {
         if (!o || me !== opening) return null;
         origin = new URL(o.api).origin; key = o.key; canPush = canPush || !o.joined; nextOff = o.off || askOff;
         if (o.joined) claim();
         if (A.job().state.wkey !== key) { A.job().state.wkey = key; A.scheduleSave(); }
-        return loadApi(o.api).then(function () { if (me === opening) mount(o.config); });
-      }).catch(function (e) { if (me === opening) { lastErr = e.message; setCover(e.message, true); } });
+        return loadApi(o.api).then(function () { if (me !== opening) return; if (behind1 && ready) mountNext(o.config, nextOff.slice(), sig); else { openSig = sig; mount(o.config); } });
+      }).catch(function (e) { if (me !== opening) return; lastErr = e.message; if (behind1 && ready) { if (++late < 4) check(6000); else A.toast('Word could not be brought up to date: ' + e.message); } else setCover(e.message, true); });
     }
     function mount(cfg) {
       var old = editor, oldHolder = holder, id = 'ww-ed-' + (++seq);
-      holder = document.createElement('div'); holder.className = 'ww-holder'; holder.innerHTML = '<div id="' + id + '"></div>';
+      holder = document.createElement('div'); holder.className = 'ww-holder'; holder.innerHTML = '<div id="' + id + '"></div>'; noGrab(holder);
       stage.appendChild(holder);
       viewOff = {}; nextOff.forEach(function (i) { viewOff[i] = 1; }); ready = false; src = null; DOC = null; seen = {}; missing = {}; tried = {}; same = {}; mem = {}; opening1 = true; waits = {}; A.closeCard(); bar.hidden = true;
       if (oldHolder) oldHolder.classList.add('old');
@@ -209,18 +216,59 @@
       // the editor's own start can trip over itself and leave an empty frame: no need to wait long for that one
       setTimeout(function () { if (on && editor === mine && !alive && !ready && ++late < 4) open(true); }, old ? 12000 : 40000);
     }
+    /* Pictures, marks and parts reach Word in a fresh copy. It loads out of sight behind the one in use, which goes on working.
+       Once it is ready and the person pauses, the two change places at the same spot. */
+    function mountNext(cfg, off, sig) {
+      dropNext();
+      var id = 'ww-ed-' + (++seq), h = document.createElement('div'), n = next = { holder: h, off: off, sig: sig, src: null, frame: null, doc: null, going: false };
+      h.className = 'ww-holder next'; h.innerHTML = '<div id="' + id + '"></div>'; noGrab(h); stage.appendChild(h);
+      cfg.events = { onError: function () { failNext(n); }, onOutdatedVersion: function () { failNext(n); } };
+      n.editor = new global.DocsAPI.DocEditor(id, cfg);
+      n.watch = setTimeout(function () { failNext(n); }, 60000);
+      // the new copy asks for the keyboard when it opens: it stays with the one in use
+      n.guard = setInterval(function () { var a = document.activeElement; if (front && a && a.tagName === 'IFRAME' && h.contains(a) && frame) try { frame.focus(); frame.contentWindow.focus(); } catch (e) {} }, 40);
+    }
+    function dropNext() { var n = next; if (!n) return; next = null; clearTimeout(n.watch); clearInterval(n.guard); drop(n.editor, n.holder); }
+    function failNext(n) { if (next !== n) return; dropNext(); if (++late < 4) check(4000); }
+    function whenQuiet(n) {
+      if (n.going) return; n.going = true; clearTimeout(n.watch); var t0 = Date.now();
+      (function look1() {
+        if (next !== n || !on) return;
+        var rest = Date.now() - touched, long = Date.now() - t0;
+        if (syncing || (front && rest < (long < 20000 ? 1600 : 500))) { setTimeout(look1, 120); return; }
+        change(n);
+      })();
+    }
+    function soon(p, ms, none) { return Promise.race([p.catch(function () { return none; }), new Promise(function (ok) { setTimeout(function () { ok(none); }, ms); })]); }
+    function change(n) {
+      // the page first takes everything from the copy in use, then hands it to the new one
+      soon(ask('look').then(function () { return sync(); }), 2500).then(function () { return front ? soon(ask('here'), 1200, null) : null; }).then(function (at) {
+        if (next !== n || !on) return;
+        if (syncing) { n.going = false; whenQuiet(n); return; }
+        ask('flush').catch(function () {});
+        var old = editor, oldHolder = holder; oldHolder.classList.add('old');
+        next = null; clearInterval(n.guard);
+        editor = n.editor; holder = n.holder; frame = n.frame; src = n.src; openSig = n.sig;
+        viewOff = {}; n.off.forEach(function (i) { viewOff[i] = 1; });
+        ready = false; DOC = null; seen = {}; missing = {}; tried = {}; same = {}; mem = {}; opening1 = true; A.closeCard(); bar.hidden = true;
+        onDoc(n.doc);
+        // the last words typed go in first, then the same spot
+        var t1 = Date.now();
+        new Promise(function (ok) { (function w() { if (Date.now() - t1 > 5000 || (!syncing && !again && !behind())) ok(); else setTimeout(w, 60); })(); }).then(function () { return at ? soon(ask('there', Object.assign({ focus: front }, at)), 4500) : null; }).then(function () { oldHolder.classList.add('gone'); if (holder === n.holder) holder.classList.remove('next'); if (front && frame) try { frame.focus(); frame.contentWindow.focus(); } catch (e) {} setTimeout(function () { drop(old, oldHolder); }, 400); check(400); });
+      });
+    }
     var watchT = 0, late = 0;
     function drop(ed, h) { try { ed.destroyEditor(); } catch (e) {} h.remove(); }
     function close() {
-      opening++; late = 0; clearTimeout(reopenT); clearTimeout(watchT);
+      opening++; late = 0; clearTimeout(reopenT); clearTimeout(watchT); dropNext();
       if (editor) drop(editor, holder);
       editor = holder = src = DOC = META = null; ready = false; key = ''; bar.hidden = true; A.closeCard(); setCover('');
     }
     /* parts deleted from Word. A part that is only hidden in Simplified View stays in Word */
     function offList() { var s = A.job().state || {}, keep = s.keep || []; return (s.off || []).filter(function (i) { return keep.indexOf(i) < 0; }); }
-    function figSig() { var f = (A.job().fill && A.job().fill.fig) || {}, s = (A.job().state && A.job().state.fig) || {}; return JSON.stringify([Object.keys(Object.assign({}, f, s)).sort().map(function (k) { var a = f[k] || {}, b = s[k] || {}, own = !!b.img; return b.img || a.img ? [k, String(b.img || a.img).slice(-200), b.crop || (own ? 0 : a.crop) || 0, b.labels || (own ? 0 : a.labels) || 0] : 0; }).filter(Boolean), photoRows()]); }
+    function figSig() { var f = (A.job().fill && A.job().fill.fig) || {}, s = (A.job().state && A.job().state.fig) || {}; return JSON.stringify([Object.keys(Object.assign({}, f, s)).sort().map(function (k) { var a = f[k] || {}, b = s[k] || {}, own = !!b.img; return b.img || a.img ? [k, String(b.img || a.img).slice(-200), b.crop || (own ? 0 : a.crop) || 0, b.labels || (own ? 0 : a.labels) || 0] : 0; }).filter(Boolean), photoRows().map(function (r) { return r.slice(0, 2); })]); }
     function photoRows() { return META ? A.photoRows(function (p) { return p.dataset.pid || META.wp[p.dataset.wp] || ''; }) : []; }
-    function stale() { return JSON.stringify(offList().slice().sort()) !== JSON.stringify(Object.keys(viewOff).sort()) || figSig() !== openSig; }
+    function stale() { var o = next ? next.off.slice() : Object.keys(viewOff); return JSON.stringify(offList().slice().sort()) !== JSON.stringify(o.sort()) || figSig() !== (next ? next.sig : openSig); }
     /* parts and pictures are put in by making the copy again, out of sight */
     function check(ms) { if (on && META && editor && ready && stale()) later(ms); }
     function valuesNow() {
@@ -250,7 +298,7 @@
       m.p.forEach(function (x) { if (t[x[0]] === undefined) { t[x[0]] = x[1]; looks[x[0]] = x[2] || ''; o.push(x[0]); seen[x[0]] = 1; } });
       m.c.forEach(function (c) { if (c[3]) (bypid[c[3]] = bypid[c[3]] || []).push(c); });
       DOC = { t: t, l: looks, o: o, c: m.c, by: bypid };
-      if (!ready) { ready = true; late = 0; clearTimeout(watchT); if (front) { if (wantAt) toLine(wantAt); else if (backTo && t[backTo] !== undefined) ask('go', { pid: backTo }).catch(function () {}); } backTo = ''; setCover(''); box.classList.remove('swap'); sendMenus(); A.updateCounts(); }
+      if (!ready) { ready = true; late = 0; clearTimeout(watchT); if (front) { if (wantAt) toLine(wantAt); else if (backTo && t[backTo] !== undefined) ask('go', { pid: backTo }).catch(function () {}); } backTo = ''; setCover(''); sendMenus(); A.updateCounts(); }
       sync();
     }
     function job() { return A.job(); }
@@ -264,7 +312,7 @@
       // typing goes over in small batches, not letter by letter
       clearTimeout(pushT); firstT = firstT || Date.now();
       pushT = setTimeout(function () { firstT = 0; sync(); }, Date.now() - firstT > 1200 ? 0 : front ? 0 : 350);
-      check(1500);
+      check(700);
     }
     function claim() { return A.api('POST', jobUrl('/claim'), { version: job().version }).then(function (r) { if (r.ok) { allow(); sync(); check(5000); } }, function () {}); }
 
@@ -367,7 +415,7 @@
         var hp = hash(t), hd = hash(d);
         if (!b) {
           if ((justStarted && !(snap && x.el.dataset.wp != null && snap.t[x.el.dataset.wp] !== hp)) || norm(t) === norm(d)) { B.wb[x.id] = [hp, hd, x.k, clsOf(x.el)]; dirty = true; }
-          else if (canPush) { ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el) }); B.wb[x.id] = [hp, null, x.k, clsOf(x.el)]; dirty = true; }
+          else if (canPush) { ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el), field: !!$('.fld', x.el) }); B.wb[x.id] = [hp, null, x.k, clsOf(x.el)]; dirty = true; }
           return;
         }
         // our own change has arrived. Anything typed on the page since then still has to follow
@@ -376,22 +424,22 @@
             // it did not arrive after all: put it together with whatever is there now and send it again
             var mix = older(d, t, hd, b) ? t : merge(same[x.id], t, d);
             if (mix !== null && norm(mix) !== norm(t)) { setPara(x.el, mix, D.by[x.id] || []); changed[x.k] = 1; }
-            ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el) }); B.wb[x.id] = note(b, [hash(SW.pageText(x.el)), null, x.k, clsOf(x.el)]); dirty = true; return;
+            ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el), field: !!$('.fld', x.el) }); B.wb[x.id] = note(b, [hash(SW.pageText(x.el)), null, x.k, clsOf(x.el)]); dirty = true; return;
           }
           b = B.wb[x.id] = note(b, [b[0], hd, x.k, clsOf(x.el)]); dirty = true;
         }
         if (hp === b[0] && hd === b[1]) { same[x.id] = d; return; }
         if (hd !== b[1] && Date.now() - (sentAt[x.id] || 0) < 5000 && hp !== hd && older(d, t, hd, b)) {
           // two people's changes crossed and the editor took ours back: send it again
-          ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el) }); B.wb[x.id] = [hp, null, x.k, clsOf(x.el), b[4]]; dirty = true;
+          ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el), field: !!$('.fld', x.el) }); B.wb[x.id] = [hp, null, x.k, clsOf(x.el), b[4]]; dirty = true;
         } else if (hd !== b[1] && opening1 && older(d, t, hd, b)) {
           // this copy was made just before the last words were typed: the page has them, so they go back in
-          ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el) }); B.wb[x.id] = note(b, [hp, null, x.k, clsOf(x.el)]); dirty = true;
+          ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el), field: !!$('.fld', x.el) }); B.wb[x.id] = note(b, [hp, null, x.k, clsOf(x.el)]); dirty = true;
         } else if (hd !== b[1] && hp !== b[0] && canPush && norm(t) !== norm(d)) {
           // typed in both layers at once: keep both where they are apart, otherwise the layer in front wins
           var both = merge(same[x.id], t, d), say = both === null ? (front ? d : t) : both;
           if (norm(say) !== norm(t)) { setPara(x.el, say, D.by[x.id] || []); changed[x.k] = 1; }
-          if (norm(say) !== norm(d)) { ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el) }); B.wb[x.id] = note(b, [hash(SW.pageText(x.el)), null, x.k, clsOf(x.el)]); }
+          if (norm(say) !== norm(d)) { ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el), field: !!$('.fld', x.el) }); B.wb[x.id] = note(b, [hash(SW.pageText(x.el)), null, x.k, clsOf(x.el)]); }
           else B.wb[x.id] = note(b, [hash(SW.pageText(x.el)), hd, x.k, clsOf(x.el)]);
           dirty = true;
         } else if (hd !== b[1]) {
@@ -399,7 +447,7 @@
           if (norm(t) !== norm(d)) { setPara(x.el, d, D.by[x.id] || []); changed[x.k] = 1; }
           B.wb[x.id] = note(b, [hash(SW.pageText(x.el)), hd, x.k, clsOf(x.el)]); dirty = true;
         } else if (canPush) {
-          if (norm(t) !== norm(d)) { ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el) }); B.wb[x.id] = note(b, [hp, null, x.k, clsOf(x.el)]); }
+          if (norm(t) !== norm(d)) { ops.push({ op: 'set', pid: x.id, was: d, segs: segs(x.el), field: !!$('.fld', x.el) }); B.wb[x.id] = note(b, [hp, null, x.k, clsOf(x.el)]); }
           else B.wb[x.id] = [hp, hd, x.k, clsOf(x.el)];
           dirty = true;
         }
@@ -592,7 +640,8 @@
     }
     function flush(changed, dirty) {
       var ks = Object.keys(changed).filter(Boolean);
-      ks.forEach(touch);
+      var only = ks.filter(A.pristine);
+      ks.forEach(touch); A.echo(only);
       if (ks.length) { A.updateCounts(); sendMenus(); }
       if (ks.length || dirty) A.scheduleSave();
     }
@@ -833,7 +882,7 @@
         return { el: el, top: r.top === null || !frame ? null : r.top + frame.getBoundingClientRect().top };
       }, function () { return null; });
     }
-    function later(ms) { clearTimeout(reopenT); reopenT = setTimeout(function () { if (!on) return; if (!ready) { later(1500); return; } if (stale()) refresh(); }, ms || 1500); }
+    function later(ms) { clearTimeout(reopenT); reopenT = setTimeout(function () { if (!on) return; if (!ready || (next && next.going)) { later(900); return; } if (stale()) refresh(); }, ms || 1500); }
     /* A line sent from here that will not stay in this copy (the editor can hold on to a line after two people's changes
        cross): send it again, and if that does not help, carry on in a fresh copy. */
     var stuck = 0, healed = {};
@@ -845,12 +894,15 @@
       if (++stuck < 3) { allow(); sync(); return; }
       stuck = 0; var k = l.map(function (x) { return x.id + hash(SW.pageText(x.el)); }).join(); if (healed[k]) return; healed[k] = 1; refresh();
     }, 3000);
-    /* the lines that are still different, for the person to look at */
-    function apart() { return DOC && META ? pageParas().filter(function (x) { return !x.off && !x.el.closest('table') && x.id && (DOC.t[x.id] === undefined ? norm(SW.pageText(x.el)) : norm(SW.pageText(x.el)) !== norm(DOC.t[x.id])); }).map(function (x) { return norm(SW.pageText(x.el)); }) : []; }
-    /* is there wording on the page that Word does not have? */
-    function behind() {
-      return !!DOC && pageParas().some(function (x) { return !x.off && !x.el.closest('table') && x.id && META && (DOC.t[x.id] === undefined ? norm(SW.pageText(x.el)) : norm(SW.pageText(x.el)) !== norm(DOC.t[x.id])); });
+    /* does Word say something else here? Lines in tables count too, as soon as Word has them */
+    function other(x) {
+      if (x.off || !x.id || !META) return false; var t = norm(SW.pageText(x.el)), d = DOC.t[x.id];
+      return d === undefined ? !x.el.closest('table') && !!t : t !== norm(d);
     }
+    /* the lines that are still different, for the person to look at */
+    function apart() { return DOC && META ? pageParas().filter(other).map(function (x) { return norm(SW.pageText(x.el)); }) : []; }
+    /* is there wording on the page that Word does not have? */
+    function behind() { return !!DOC && pageParas().some(other); }
     function inStep(n) {
       return sync().then(function () {
         if (!on || !behind() || n <= 0) return null;
@@ -863,7 +915,7 @@
     }
     function refresh() {
       if (!on) return Promise.resolve();
-      setCover('Updating the report…'); box.classList.add('swap'); if (front && caret) backTo = caret.pid || backTo;
+      if (!ready && front && caret) backTo = caret.pid || backTo;
       return (ready ? ask('look').then(sync, function () {}) : Promise.resolve()).then(A.saveNow).then(function () { return open(true); });
     }
     function showSaved() { A.status('Synced'); }
@@ -892,6 +944,12 @@
     $('#ww-retry').addEventListener('click', function () { if (editor) close(); open(true); });
 
     return {
+      /* the editor's own files, fetched before a job is opened, so that opening one takes less time */
+      warm: function (url) {
+        if (!url) return; var u = url.replace(/\/$/, '') + '/web-apps/apps/api/documents/';
+        loadApi(u + 'api.js').catch(function () {});
+        setTimeout(function () { if (on) return; var i = document.createElement('iframe'); i.src = u + 'preload.html'; i.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden'; i.setAttribute('aria-hidden', 'true'); i.tabIndex = -1; document.body.appendChild(i); setTimeout(function () { i.remove(); }, 60000); }, 300);
+      },
       /* load the Word layer underneath, out of sight */
       start: function () { if (on) return; on = true; seenAi = (job().state && job().state.ai) || 0; box.hidden = false; box.inert = !front; open(false); },
       stop: function () { on = front = false; box.hidden = true; wantAt = null; page.prepend(bar); bar.hidden = true; close(); openSig = ''; },
@@ -917,7 +975,7 @@
       local: local, sync: sync, refresh: refresh, jump: jump, afterBar: afterBar, noteRow: noteRow, forget: forget, apart: apart, finish: finish, changes: changes,
       undo: function () { return ask('undo'); }, redo: function () { return ask('redo'); },
       reset: function () { return A.api('DELETE', jobUrl()).then(function () { var s = job().state; s.wb = {}; s.wv = {}; s.wl = {}; s.wkey = ''; $$('[data-sent]', page).forEach(function (n) { n.removeAttribute('data-sent'); }); if (editor) close(); return on ? open(true) : null; }); },
-      debug: function () { return { doc: DOC, meta: META, key: key, canPush: canPush, syncing: syncing, base: job() && job().state, err: lastErr, stale: !!(META && ready && stale()), behind: !!(META && ready && behind()) }; }
+      debug: function () { return { doc: DOC, meta: META, key: key, canPush: canPush, syncing: syncing, base: job() && job().state, err: lastErr, stale: !!(META && ready && (next || stale())), behind: !!(META && ready && behind()) }; }
     };
   };
 })(window);

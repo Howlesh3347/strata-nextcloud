@@ -4,7 +4,8 @@ A workspace for engineering reports inside Nextcloud. Fill in a report on a clea
 
 - **Two layers.** *Simplified View* shows the report as a page: coloured values (sure, check, not found), the source of each value on hover, choices on right-click. *Word View* is the actual .docx in ONLYOFFICE. They stay in step in both directions, also with several people at once.
 - **Your template stays yours.** Only what you change is changed. Cover, headers, numbering and formatting are left as they are in your Word file.
-- **Pictures.** Drop files on a figure, crop, add labels, an outline and a north mark. The photo appendix takes all photographs at once and writes captions from the photo numbers in the observations.
+- **Pictures.** Drop files on a figure, crop, add labels, an outline and a north mark.
+- **Photographs and observations.** One window takes photographs out of the job's documents, groups them into observations with one caption each, and fills the Observations section and the photo appendix. Word is kept light while you work and gets the good copies in the download.
 - **AI connection.** Any assistant that supports remote MCP can read a job's documents and draft into it, with a personal token. It says what it left out and why.
 - **Deck.** With the Deck Folders app, each Deck card is a real folder with its attachments, and a job can start from a card.
 

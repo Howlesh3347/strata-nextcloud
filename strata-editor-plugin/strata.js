@@ -161,7 +161,7 @@
       for (var i = 0; i < l.length && !x; i++) if (!l[i].g && l[i].t) x = l[i].r;
       return x ? x.GetTextPr() : (p.GetParagraphMarkTextPr ? p.GetParagraphMarkTextPr() : null);
     };
-    var setPara = function (p, segs) {
+    var setPara = function (p, segs, field) {
       var l = leaves(p, '', []), groups = [], cur = null;
       l.forEach(function (x) { if (!cur || cur.g !== x.g || (x.g && cur.box !== x.box)) { cur = { g: x.g, box: x.box, rs: [] }; groups.push(cur); } cur.rs.push(x); });
       groups = groups.filter(function (g) { return g.g || g.rs.some(function (x) { return x.t; }); });
@@ -170,6 +170,8 @@
         groups.forEach(function (g, i) { edit(g.rs, want[i][1]); if (g.g) g.rs.forEach(function (x) { paint(x.r, want[i][2]); }); });
         return;
       }
+      // a line with a number that Word counts itself is only reworded: written anew, the number would stand there twice
+      if (field && l.length) { edit(l, want.map(function (s) { return s[1]; }).join('')); return; }
       var marks = {}; groups.forEach(function (g) { if (g.g) marks[g.g] = 1; });
       if (l.length && !want.some(function (s) { return s[0]; }) && !Object.keys(marks).length) { edit(l, want.map(function (s) { return s[1]; }).join('')); return; }
       var look = lookOf(p); p.RemoveAllElements(); build(p, want, look);
@@ -182,7 +184,7 @@
       try {
         var p = at[x.pid];
         if (p && x.was !== undefined && p.GetText(o).replace(/[\r\n]+$/, '') !== x.was) { log.push('moved ' + x.pid); return; }
-        if (x.op === 'set' && p) setPara(p, x.segs);
+        if (x.op === 'set' && p) setPara(p, x.segs, x.field);
         else if (x.op === 'look' && p) {
           if (x.kind) {
             var lk2 = x.like && at[x.like];
@@ -323,6 +325,18 @@
     return false;
   };
 
+  var PUTCARET = function () {
+    var a = Asc.scope.a, d = Api.GetDocument(), hex = function (n) { return ('00000000' + (n >>> 0).toString(16)).slice(-8).toUpperCase(); };
+    if (!a.pid) return false;
+    var ps = d.GetAllParagraphs();
+    for (var j = 0; j < ps.length; j++) if (hex(ps[j].GetParaId()) === a.pid) {
+      var t = ps[j].GetText({ Numbering: false }).replace(/[\r\n]+$/, ''), i = a.all ? t.indexOf(a.all) : -1, r = ps[j].GetRange();
+      if (r.MoveCursorToPos) r.MoveCursorToPos(i < 0 ? Math.min(a.before.length, t.length) : i + a.before.length); else ps[j].Select();
+      return true;
+    }
+    return false;
+  };
+
   /* The line the reader is at: the cursor if it is in sight, otherwise the top of the page in sight. */
   var TOPLINE = function () {
     var d = Api.GetDocument(), v = d.GetCurrentVisiblePages ? d.GetCurrentVisiblePages() : [];
@@ -337,6 +351,20 @@
       if (!bar) for (var k in a) { var w = a[k]; if (!w || typeof w !== 'object') continue; for (var q in w) { var s = w[q]; if (s && typeof s === 'object' && typeof s.scrollBy === 'function' && s.canvas && s.canvas.parentNode && s.canvas.parentNode.id === 'id_vertical_scroll') bar = s; } if (bar) break; }
       if (bar) bar.scrollBy(0, Math.round(px));
     } catch (e) {}
+  }
+  /* how far down the document is scrolled. The editor has no call for it: the number that moves with the scrollbar is it */
+  var yName = null;
+  function scrollY() {
+    try {
+      scrollBy(0); if (!bar) return null;
+      if (!yName) {
+        var a = {}, k; for (k in bar) if (typeof bar[k] === 'number') a[k] = bar[k];
+        bar.scrollBy(0, 3); var got = Object.keys(a).filter(function (q) { return Math.abs(bar[q] - a[q] - 3) < 0.6; }); bar.scrollBy(0, -3);
+        if (!got.length) { bar.scrollBy(0, -3); got = Object.keys(a).filter(function (q) { return Math.abs(bar[q] - a[q] + 3) < 0.6; }); bar.scrollBy(0, 3); }
+        if (!got.length) return null; yName = got[0];
+      }
+      return bar[yName];
+    } catch (e) { return null; }
   }
   function cursorTop() { var c = ed.document.getElementById('id_target_cursor'); return c ? c.getBoundingClientRect().top : null; }
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
@@ -463,6 +491,21 @@
       var t = cursorTop(), v = ed.document.getElementById('id_viewer'), b = v && v.getBoundingClientRect();
       if (t !== null && b && t >= b.top && t <= b.bottom - 12) return run(CARET).then(function (p) { return { pid: p, top: t }; });
       return run(TOPLINE).then(function (p) { return { pid: p, top: null }; });
+    },
+    /* exactly where the reader is: how far down, which line, how many letters into it. A fresh copy opens at the same spot */
+    here: function () {
+      return Promise.all([run(CARET), method('GetCurrentSentence', ['beforeCursor']), method('GetCurrentSentence', ['entirely'])]).then(function (r) { return { y: scrollY(), pid: r[0], before: r[1] || '', all: r[2] || '' }; });
+    },
+    there: function (a) {
+      return run(PUTCARET, a).then(function (r) { if (a.focus) method('FocusEditor'); // a long report is still being laid out just after it opens: try until it is long enough to scroll that far
+        var n = 0, still = 0;
+        return wait(60).then(function go() {
+          if (a.y === null || a.y === undefined) return r;
+          var y = scrollY(); if (y === null) return r;
+          if (Math.abs(a.y - y) > 2) { scrollBy(a.y - y); still = 0; } else if (++still > 1) return r;
+          return ++n > 40 ? r : wait(80).then(go);
+        });
+      });
     },
     undo: function () { return method('Undo').then(function () { return look(true); }); },
     redo: function () { return method('Redo').then(function () { return look(true); }); },

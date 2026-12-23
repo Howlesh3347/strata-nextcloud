@@ -404,15 +404,21 @@
   /* L: the mark, W: picture width in pixels, k: picture pixels per Word unit for the current crop, G: the template's shapes, measured */
   function drawMark(L, W, k, G) {
     var g = sv('g', {}), u = W / 100, font = 'Calibri, Carlito, "Segoe UI", Arial, sans-serif';
-    if (L.t === 'box') {
+    if (L.t === 'box' || L.t === 'circle') {
       var b = G.box || { w: 28575, color: '#FF0000', dash: 'sysDash' }, sw = Math.max(1, b.w * k);
       var da = b.dash === 'sysDash' ? (3 * sw) + ' ' + sw : b.dash === 'sysDot' || b.dash === 'dot' ? sw + ' ' + sw : (4 * sw) + ' ' + (3 * sw);
       var bg = sv('g', { transform: 'rotate(' + (L.rot || 0) + ' ' + L.cx + ' ' + L.cy + ')' }), x0 = L.cx - L.w / 2, y0 = L.cy - L.h / 2;
-      bg.append(sv('rect', { x: x0, y: y0, width: L.w, height: L.h, fill: 'none', stroke: b.color, 'stroke-width': sw, 'stroke-dasharray': da }),
-        sv('rect', { x: x0, y: y0, width: L.w, height: L.h, fill: 'none', stroke: 'transparent', 'stroke-width': Math.max(2.4 * u, sw * 3), 'pointer-events': 'stroke', 'data-part': 'move' }),
+      var shape = function (o) { return L.t === 'box' ? sv('rect', Object.assign({ x: x0, y: y0, width: L.w, height: L.h }, o)) : sv('ellipse', Object.assign({ cx: L.cx, cy: L.cy, rx: L.w / 2, ry: L.h / 2 }, o)); };
+      bg.append(shape({ fill: 'none', stroke: b.color, 'stroke-width': sw, 'stroke-dasharray': da }),
+        shape({ fill: 'none', stroke: 'transparent', 'stroke-width': Math.max(2.4 * u, sw * 3), 'pointer-events': 'stroke', 'data-part': 'move' }),
         sv('circle', { 'class': 'grip', cx: x0 + L.w, cy: y0 + L.h, r: 1.1 * u, fill: '#fff', stroke: '#2a2a2a', 'stroke-width': 0.3 * u, 'data-part': 'size' }),
         sv('circle', { 'class': 'grip', cx: L.cx, cy: y0 - 3 * u, r: 1.1 * u, fill: '#4cc9f0', stroke: '#fff', 'stroke-width': 0.3 * u, 'data-part': 'rot' }));
       g.append(bg);
+    } else if (L.t === 'arrow') {
+      var an = G.line || { w: 31750, color: '#FF0000' }, w1 = Math.max(1, an.w * k), l1 = Math.hypot(L.ax - L.x, L.ay - L.y) || 1, vx = (L.ax - L.x) / l1, vy = (L.ay - L.y) / l1, h1 = Math.min(l1, w1 * 4.5), q1 = w1 * 2.4, ex = L.ax - vx * h1, ey = L.ay - vy * h1;
+      g.append(sv('line', { x1: L.x, y1: L.y, x2: ex, y2: ey, stroke: an.color, 'stroke-width': w1 }), sv('polygon', { points: [L.ax, L.ay, ex - vy * q1, ey + vx * q1, ex + vy * q1, ey - vx * q1].join(' '), fill: an.color }),
+        sv('line', { x1: L.x, y1: L.y, x2: L.ax, y2: L.ay, stroke: 'transparent', 'stroke-width': Math.max(2.4 * u, w1 * 3), 'data-part': 'move' }),
+        sv('circle', { 'class': 'grip', cx: L.x, cy: L.y, r: 1.1 * u, fill: '#fff', stroke: '#2a2a2a', 'stroke-width': 0.3 * u, 'data-part': 'tail' }), sv('circle', { 'class': 'grip', cx: L.ax, cy: L.ay, r: 1.1 * u, fill: '#fff', stroke: '#2a2a2a', 'stroke-width': 0.3 * u, 'data-part': 'target' }));
     } else if (L.t === 'tag') {
       var lb = G.label || { cx: 1091862, cy: 247650, text: 'Subject Property', pt: 9, ln: 6350 }, ln = G.line || { w: 31750, color: '#FF0000' }, txt = L.text || '';
       var bw = Math.max(lb.cx * 0.45, lb.cx * txt.length / Math.max(8, (lb.text || '').length)) * k, bh = lb.cy * k, lx = L.x, ly = L.y;
@@ -431,7 +437,7 @@
       var n = G.north || { cx: 638093, cy: 623187, fill: '#0070C0', text: 'North', pt: 7 }, w = n.cx * k, h = n.cy * k, head = h * 0.45, shw = w * 0.5;
       var ng = sv('g', { transform: 'translate(' + L.x + ' ' + L.y + ')' });
       ng.append(sv('polygon', { points: [0, -h / 2, w / 2, -h / 2 + head, shw / 2, -h / 2 + head, shw / 2, h / 2, -shw / 2, h / 2, -shw / 2, -h / 2 + head, -w / 2, -h / 2 + head].join(' '), fill: n.fill, stroke: '#000', 'stroke-width': Math.max(0.6, 9525 * k), 'stroke-linejoin': 'miter' }));
-      var nt = sv('text', { x: 0, y: -h / 2 + head + (h - head) / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (n.pt || 7) * 12700 * k, 'font-weight': '700', 'font-family': font, fill: '#fff' });
+      var nt = sv('text', { x: 0, y: -h / 2 + head + (h - head) / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': (n.pt || 7) * 12700 * k, 'font-weight': '700', 'font-family': font, fill: '#000' });
       nt.textContent = n.text || 'North'; ng.append(nt, sv('rect', { x: -w / 2, y: -h / 2, width: w, height: h, fill: 'transparent', 'data-part': 'move' })); g.append(ng);
     }
     return g;
@@ -601,7 +607,8 @@
       $('#nav-ws').hidden = false;
       showTab('workspace');
       renderWorkspace(false);
-      if (WV) setTimeout(function () { if (CUR_JOB === job || (CUR_JOB && CUR_JOB.id === job.id)) WV.start(); }, 400);
+      // Word starts at once, underneath
+      if (WV) requestAnimationFrame(function () { setTimeout(function () { if (CUR_JOB === job || (CUR_JOB && CUR_JOB.id === job.id)) WV.start(); }, 0); });
       startPoll();
       var pop = $('#btn-popout');
       if (pop) pop.href = (window.OC && OC.generateUrl) ? OC.generateUrl('/apps/strata/job/' + encodeURIComponent(job.id) + '?standalone=1') : ('?standalone=1');
@@ -1050,7 +1057,7 @@
     var all = $$(block, pageEl).filter(function (n) { return !n.querySelector(block); }), i = all.indexOf(b.querySelector(block) || b), z = i > 0 ? all[i - 1] : a; if (z !== a && !(a.compareDocumentPosition(z) & 4)) z = a;
     var g = r.cloneRange(); g.setEnd(z, z.childNodes.length); q.removeAllRanges(); q.addRange(g);
   }
-  pageEl.addEventListener('mouseup', function (e) { if (e.detail >= 3) setTimeout(trimSel, 0); });
+  pageEl.addEventListener('mouseup', function (e) { if (e.detail >= 3) { trimSel(); setTimeout(trimSel, 0); } }); // at once: letters typed straight away can come before the timer
   /* Text pasted from Word, a PDF or an email comes in as words only, in the look of the line it lands in. Each line becomes a
      line of its own, without the numbers and dots Word puts in front. Inside a value or a table cell it stays one piece. */
   pageEl.addEventListener('paste', function (e) {
@@ -1520,6 +1527,17 @@
   var FROM_WV = false, SAVING = null, SAVE_FROM = 0;
   var ME = root.dataset.uid || '';
   var KNOWN = { blocks: {}, state: {} };
+  /* Wording that only came in from Word is an echo of what somebody else did. It never goes over what that person saved
+     in the meantime: the server gets the text it was based on along with it, and leaves it out if that is no longer there. */
+  var ECHO = {};
+  function pristine(k) { return JSON.stringify((CUR_JOB.blocks || {})[k]) === KNOWN.blocks[k]; }
+  function echo(ks) { ks.forEach(function (k) { ECHO[k] = JSON.stringify((CUR_JOB.blocks || {})[k]); }); }
+  function body0() {
+    var b = { address: $('#ws-addr').value.trim(), slot_id: $('#ws-slot').value, blocks: changedIn('blocks'), state: changedIn('state') }, was = {};
+    Object.keys(b.blocks).forEach(function (k) { if (ECHO[k] && ECHO[k] === JSON.stringify(b.blocks[k]) && KNOWN.blocks[k]) was[k] = JSON.parse(KNOWN.blocks[k]); });
+    if (Object.keys(was).length) b.was = was;
+    return b;
+  }
   function changedIn(part) {
     var now = CUR_JOB[part] || {}, out = {};
     Object.keys(now).forEach(function (k) { if (JSON.stringify(now[k]) !== KNOWN[part][k]) out[k] = now[k]; });
@@ -1545,7 +1563,7 @@
     IS_SAVING = true; SAVE_FROM = 0;
     var at = EDITS, sent = NEW_F, id = CUR_JOB.id; NEW_F = {};
     // Only what changed here goes up, so a draft the AI or a colleague saved a moment ago is never written over.
-    var body = { address: $('#ws-addr').value.trim(), slot_id: $('#ws-slot').value, blocks: changedIn('blocks'), state: changedIn('state') }, had = CUR_JOB.version;
+    var body = body0(), had = CUR_JOB.version;
     if (Object.keys(sent).length) body.fill = { f: sent };
     body = JSON.parse(JSON.stringify(body)); // as it is now, whatever is typed while it travels
     SAVING = api('PATCH', '/jobs/' + encodeURIComponent(id), body).then(function (u) {
@@ -1554,7 +1572,7 @@
       // Keep working on the same job object: the buttons on the page hold on to it, and anything typed while this was
       // on its way stays and is saved next.
       known(body);
-      if (u.version > had + 1) { setTimeout(function () { checkRemoteUpdate(true, true); }, 0); return; }
+      if (u.version > had + 1 || (u.stale && u.stale.length)) { setTimeout(function () { checkRemoteUpdate(true, true); }, 0); return; }
       ['version', 'updated_by', 'updated_at', 'docs', 'template_ver'].forEach(function (k) { CUR_JOB[k] = u[k]; });
       if (at === EDITS) CUR_JOB.fill = u.fill;
       $('#ws-status').textContent = 'Saved';
@@ -1564,7 +1582,7 @@
   /* closing the window straight after typing: the last words still go up */
   window.addEventListener('pagehide', function () {
     if (!CUR_JOB || !unsaved()) return;
-    var body = { address: $('#ws-addr').value.trim(), slot_id: $('#ws-slot').value, blocks: changedIn('blocks'), state: changedIn('state') }; if (Object.keys(NEW_F).length) body.fill = { f: NEW_F };
+    var body = body0(); if (Object.keys(NEW_F).length) body.fill = { f: NEW_F };
     var t = JSON.stringify(body); if (t.length > 60000) { delete body.state; t = JSON.stringify(body); }
     try { fetch(API_BASE + '/jobs/' + encodeURIComponent(CUR_JOB.id), { method: 'PATCH', keepalive: true, credentials: 'same-origin', headers: { 'requesttoken': reqToken(), 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: t }); } catch (e) {}
   });
@@ -1605,7 +1623,7 @@
   var TYPED = 0, waitR = 0;
   pageEl.addEventListener('keydown', function () { TYPED = Date.now(); }, true);
   function checkRemoteUpdate(force, quiet) {
-    if (!CUR_JOB || IS_SAVING) return;
+    if (!CUR_JOB || IS_SAVING || (PH && PH.busy())) return;
     if (Date.now() - TYPED < 1500) { if (force) { clearTimeout(waitR); waitR = setTimeout(function () { checkRemoteUpdate(true, quiet); }, 1600); } return; }
     var EDITS0 = EDITS;
     api('GET', '/jobs/' + encodeURIComponent(CUR_JOB.id) + '/version').then(function (v) {
@@ -1889,7 +1907,7 @@
       status: function (t) { if (!IS_SAVING && !(/^(Synced|Saved)$/.test(t) && unsaved())) $('#ws-status').textContent = t; },
       showHoverCard: function (v) { if (!isCardZooming()) { clearTimeout(cardHideT); showHoverCard(v); } }, closeCard: closeCard, scheduleCardHide: scheduleCardHide,
       closeMenus: function () { $('#st-menu').hidden = true; $('#ws-docs-drawer').hidden = true; },
-      updateCounts: updateCounts, choices: choicesFor, copySection: copySectionRich,
+      pristine: pristine, echo: echo, updateCounts: updateCounts, choices: choicesFor, copySection: copySectionRich,
       setFill: function (k, f) { CUR_JOB.fill = CUR_JOB.fill || {}; CUR_JOB.fill.f = CUR_JOB.fill.f && !Array.isArray(CUR_JOB.fill.f) ? CUR_JOB.fill.f : {}; CUR_JOB.fill.f[k] = f; NEW_F[k] = f; },
       photoRows: function (idOf) { return PH ? PH.rows(idOf) : []; },
       setAddress: function (a) { CUR_JOB.address = a; $('#ws-addr').value = a; },
@@ -1898,6 +1916,7 @@
         padd.hidden = !ik; pdel.hidden = !ik; pcopy._p = p; pcopy._ik = ik; pbar.hidden = false; return true;
       }
     });
+    WV.warm(root.dataset.wordUrl || '');
     peek.innerHTML = LAYERS + '<span>Word View</span>'; peek.hidden = false;
     peek.addEventListener('click', function () { setView(!WV.active()); });
     fitWord(); window.addEventListener('resize', fitWord);
@@ -1908,7 +1927,10 @@
   // how much of the top the bar takes: it wraps onto two lines in a narrow window
   function barHeight() { var b = $('.ws-bar').getBoundingClientRect(); if (b.height) root.style.setProperty('--barh', Math.round(b.bottom - $('.st-main').getBoundingClientRect().top) + 'px'); }
   if (window.ResizeObserver) new ResizeObserver(barHeight).observe($('.ws-bar'));
+  if (window.StrataExtract) window.StrataExtract.setBase((window.OC && OC.filePath ? OC.filePath('strata', 'js', 'vendor/') : '/custom_apps/strata/js/vendor/'));
+  window.StrataObsDebug = function () { return PH && PH.debug(); };
   if (window.StrataPhotos) PH = window.StrataPhotos({
+    drawMark: function (L, W, k) { return drawMark(L, W, k, (CUR_TPL && CUR_TPL.processed && CUR_TPL.processed.wordmap && CUR_TPL.processed.wordmap.gshape) || {}); },
     $: $, $$: $$, page: pageEl, root: root, esc: esc, api: api, base: API_BASE, toast: toast, clean: cleanText, text: function (p) { return window.StrataWord.pageText(p); },
     job: function () { return CUR_JOB; }, pushUndo: pushUndo, save: scheduleSave, redraw: function () { initFigures(pageEl); PH.render(); }, forget: function (ps) { if (WV) WV.forget(ps); }
   });

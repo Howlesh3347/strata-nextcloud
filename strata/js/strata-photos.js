@@ -1,18 +1,18 @@
-/* Strata pictures: put photographs, figures and drawings in by hand. Click a frame, or drop files on it. The photo appendix
-   takes many at once, writes the captions from the Observations and takes out the rows that are not used.
+/* Strata pictures: put figures and drawings in by hand. Click a frame, or drop files on it. The photo appendix shows what was
+   made in the photographs and observations window (strata-obs.js); a click on it opens that window.
    What is chosen is kept in state.fig under the paragraph's own number, so the text of the section is never touched. */
 (function (global) {
   'use strict';
-  var IMG = /\.(png|jpe?g|webp|gif|bmp)$/i, MAX = 2000;
+  var IMG = /\.(png|jpe?g|webp|gif|bmp)$/i, MAX = 2600;
 
   global.StrataPhotos = function (A) {
-    var $ = A.$, $$ = A.$$, page = A.page, esc = A.esc, busy = false;
+    var $ = A.$, $$ = A.$$, page = A.page, esc = A.esc, busy = false, OB = null;
 
     // ---- where pictures go ----
     function key(p) { return p.dataset.wp != null ? 'w' + p.dataset.wp : p.dataset.pid || ''; }
     function figs() { var s = A.job().state; return s.fig = s.fig && !Array.isArray(s.fig) ? s.fig : {}; }
     function specOf(p) { var f = figs()[key(p)]; return f && f.img ? f : null; }
-    function table() { return $$('.sec .ed table', page).filter(function (t) { return $$('.wimg', t).length > 1; })[0] || null; }
+    function table() { return $$('.sec .ed table', page).filter(function (t) { return $('.wimg', t) && $('.fld', t) && /Photograph\s*\d/.test(t.textContent); })[0] || null; }
     /* the photo table as pairs of rows: the picture, and its caption below */
     function pairs() {
       var t = table(), o = [];
@@ -40,7 +40,12 @@
       return prep(file, turn, photo).then(function (r) {
         var fd = new FormData(), n = 'pic-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) + '.' + r.ext;
         fd.append('file', new File([r.blob], n, { type: r.blob.type }));
-        return A.api('POST', '/jobs/' + encodeURIComponent(A.job().id) + '/sources', fd).then(function (u) { return { img: u.url, w: r.w, h: r.h, name: file.name || '' }; });
+        return A.api('POST', '/jobs/' + encodeURIComponent(A.job().id) + '/sources', fd).then(function (u) { return { img: u.url, w: r.w, h: r.h, name: file.name || '' }; }).then(function (o) {
+          // a light copy for the editor; the finished report gets the good one
+          if (Math.max(r.w, r.h) <= 1300) return o;
+          return createImageBitmap(r.blob).then(function (b) { var k = 1200 / Math.max(b.width, b.height), c = document.createElement('canvas'); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); var x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height); return new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', 0.82); }); })
+            .then(function (b) { var f2 = new FormData(); f2.append('file', new File([b], n.replace(/\.\w+$/, '-s.jpg'), { type: 'image/jpeg' })); return A.api('POST', '/jobs/' + encodeURIComponent(A.job().id) + '/sources', f2); }).then(function (u) { o.lo = u.url; return o; }, function () { return o; });
+        });
       });
     }
     /* three at a time; one bad file does not stop the others */
@@ -101,7 +106,7 @@
     function set(p, r) {
       if (!key(p)) p.dataset.pid = newId();
       if (drawingToken(p)) { p.innerHTML = '<span class="wimg" contenteditable="false">picture</span>'; changed(p); }
-      figs()[key(p)] = { img: r.img, w: r.w, h: r.h, name: r.name };
+      figs()[key(p)] = { img: r.img, w: r.w, h: r.h, name: r.name }; if (r.lo) figs()[key(p)].lo = r.lo;
     }
     function newId() { return '00F0' + ('0000' + Math.floor(Math.random() * 65536).toString(16)).slice(-4).toUpperCase(); }
     /* one more pair of rows at the end */
@@ -111,6 +116,21 @@
       b.innerHTML = '<td><p class="u" data-pid="' + newId() + '">Photograph <span class="fld" contenteditable="false">' + (L.length + 1) + '</span>: xxxxxxxxxxxx.</p></td>';
       l.ctr.after(a, b); return pairs();
     }
+    /* exactly this many pairs of rows */
+    function rowsFor(n) {
+      var L = pairs(), out = L.slice(n); while (L.length < n) L = more();
+      if (out.length) { var ids = []; out.forEach(function (x) { ids.push(x.p, x.c); delete figs()[key(x.p)]; }); A.forget(ids); out.forEach(function (x) { x.tr.remove(); x.ctr.remove(); }); L = pairs(); }
+      number(); return L;
+    }
+    /* the words after "Photograph 3" */
+    function caption(c, html) {
+      var f = $('.fld', c), t = document.createElement('p'); if (!f) return; t.innerHTML = ': ' + html; var had = document.createElement('p'); for (var x = f.nextSibling; x; x = x.nextSibling) had.appendChild(x.cloneNode(true));
+      if (A.clean(had.textContent) === A.clean(t.textContent) && !!$('.v.o', had) === !!$('.v.o', t)) return;
+      while (f.nextSibling) f.nextSibling.remove(); while (t.firstChild) c.appendChild(t.firstChild);
+    }
+    function blank(x) { return !specOf(x.p) && /^(Photograph\s+\d+\s*:\s*)?x{4,}\.?$/i.test(A.clean(A.text(x.c))); }
+    /* a new report starts with one empty frame, not with the template's sixty */
+    function tidy() { var L = pairs(), ed; if (L.length < 2 || !L.every(blank)) return; ed = L[0].p; rowsFor(1); changed(ed); A.save(); }
     function remove(p) {
       A.pushUndo(true); delete figs()[key(p)];
       if (!p.closest('table') && $('.wimg', p)) { p.textContent = 'XPutDrawingHereX'; changed(p); }
@@ -120,44 +140,7 @@
       var s = specOf(p); if (!s || busy) return; busy = true;
       fetch(s.img, { credentials: 'same-origin' }).then(function (r) { return r.blob(); }).then(function (b) { return put(new File([b], s.name || 'photo' + (/png/.test(b.type) ? '.png' : '.jpg'), { type: b.type }), 90, !!p.closest('table')); }).then(function (r) { busy = false; A.pushUndo(true); r.name = s.name; figs()[key(p)] = r; render(); A.save(); }, function (e) { busy = false; A.toast(e.message); });
     }
-    function swap(a, b) {
-      var f = figs(), x = f[a], y = f[b]; if (a === b || !x) return;
-      A.pushUndo(true); f[b] = x; if (y && y.img) f[a] = y; else delete f[a]; render(); A.save(); A.toast('Photographs swapped');
-    }
-    function dropUnused() {
-      var L = pairs(), out = L.filter(function (x) { return !specOf(x.p); }); if (out.length === L.length) out.shift();
-      if (!out.length) return;
-      A.pushUndo(true); var ids = [];
-      out.forEach(function (x) { [x.p, x.c].forEach(function (p) { ids.push(p); }); });
-      A.forget(ids); var ed = out[0].p; ed = ed.closest('.ed'); out.forEach(function (x) { x.tr.remove(); x.ctr.remove(); });
-      number(); A.job().blocks = A.job().blocks || {}; A.job().blocks[ed.dataset.k] = ed.innerHTML;
-      render(); A.save(); A.toast(out.length + ' empty rows taken out');
-    }
     function number() { pairs().forEach(function (x, i) { var f = $('.fld', x.c); if (f && f.textContent !== String(i + 1)) f.textContent = i + 1; }); }
-
-    // ---- captions ----
-    /* "Cracking to the wall. [3-5]" gives photographs 3, 4 and 5 that caption */
-    function fromObs() {
-      var o = {};
-      $$('.ed[data-k="obs"] p', page).forEach(function (p) {
-        if (p.closest('.cut')) return;
-        var t = A.clean(A.text(p)), m = /^([\s\S]*?)\s*((?:\[[\d\s,–—\-&and]+\]\s*)+)\.?$/.exec(t); if (!m || !m[1]) return;
-        m[2].replace(/(\d+)\s*(?:[–—-]\s*(\d+))?/g, function (_, a, b) { for (var n = +a, e = Math.min(b ? +b : +a, +a + 200); n <= e; n++) o[n] = /[.!?]$/.test(m[1]) ? m[1] : m[1] + '.'; });
-      });
-      return o;
-    }
-    function captions() {
-      var o = fromObs(), L = pairs(), n = 0;
-      if (!Object.keys(o).length) { A.toast('No photo numbers like [1-4] at the end of the Observations'); return; }
-      A.pushUndo(true);
-      L.forEach(function (x, i) {
-        var t = o[i + 1], f = $('.fld', x.c); if (!t || !f) return;
-        var had = A.clean(A.text(x.c)).replace(/^Photograph\s+\d+\s*:\s*/, ''); if (had === t) return;
-        while (f.nextSibling) f.nextSibling.remove(); f.after(document.createTextNode(': ' + t)); n++;
-      });
-      if (n) { changed(L[0].c); A.save(); }
-      A.toast(n ? n + ' captions written from the Observations' : 'The captions already match the Observations');
-    }
 
     // ---- what is shown ----
     var ctl = null, over = null, hideT = 0, msg = '';
@@ -166,26 +149,27 @@
       $$('.phbar', page).forEach(function (n) { n.remove(); });
       var t = table(); if (!t) return;
       var L = pairs(), have = L.filter(function (x) { return specOf(x.p); }).length, b = document.createElement('div'); b.className = 'phbar'; b.setAttribute('data-gen', '1');
-      b.innerHTML = '<span class="ph-say">' + (busy ? esc(msg || 'Adding…') : have ? have + ' of ' + L.length + ' photo rows used' : 'No photographs yet') + '</span>' +
-        '<button type="button" data-a="add">Add photographs…</button><button type="button" data-a="cap" title="Uses the photo numbers at the end of each observation, such as [1-4]">Captions from Observations</button>' +
-        (have && have < L.length ? '<button type="button" data-a="cut">Remove ' + (L.length - have) + ' empty rows</button>' : '');
-      if (busy) $$('button', b).forEach(function (x) { x.disabled = true; });
-      b.addEventListener('click', function (e) { var a = e.target.dataset.a; if (a === 'add') choose(true).then(function (f) { if (f.length) place(f, null); }); else if (a === 'cap') captions(); else if (a === 'cut') dropUnused(); });
+      b.innerHTML = '<span class="ph-say">' + (have ? have + (have === 1 ? ' photograph' : ' photographs') : 'No photographs yet') + '</span><button type="button" class="ph-open">' + (have ? 'Photographs and observations' : 'Add photographs') + '</button>';
+      $('button', b).addEventListener('click', function () { OB.open(); });
       t.closest('.ed').before(b);
     }
+    /* a caption of three lines pushes the next photograph to another page */
+    function long() { pairs().forEach(function (x) { var n = OB.lines(A.clean(A.text(x.c)).replace(/^Photograph\s+\d+\s*:\s*/, '')).n; x.ctr.classList.toggle('long', n > 2); }); }
     function render() {
       if (!A.job() || !page) return;
-      hideCtl(true);
+      hideCtl(true); tidy();
       $$('.sec .ed p', page).forEach(function (p) {
         var w = $('.wimg', p);
         p.classList.toggle('drawhere', drawingToken(p));
         if (!w) return;
-        var s = specOf(p); w.classList.toggle('has', !!s); w.draggable = !!s;
+        var s = specOf(p); w.classList.toggle('has', !!s); w.draggable = false;
         w.textContent = s ? '' : 'Click to choose a picture, or drop one here';
-        if (s) { w.style.backgroundImage = 'url("' + s.img + '")'; w.style.aspectRatio = s.w + ' / ' + s.h; w.title = s.name || ''; } else { w.removeAttribute('style'); w.removeAttribute('title'); }
+        w.removeAttribute('style'); w.removeAttribute('title');
+        if (s && p.closest('table')) { Object.assign(w.style, OB.face(s.lo || s.img, s.w, s.h, s.crop, s.labels)); w.title = 'Click to change'; }
+        else if (s) { w.style.backgroundImage = 'url("' + (s.lo || s.img) + '")'; w.style.aspectRatio = s.w + ' / ' + s.h; w.title = s.name || ''; }
       });
       var t = table(); if (t) t.classList.add('phtb');
-      number(); bar();
+      number(); bar(); long();
     }
     function hideCtl(now) { clearTimeout(hideT); var f = function () { if (ctl) ctl.hidden = true; over = null; }; if (now) f(); else hideT = setTimeout(f, 250); }
     function showCtl(p) {
@@ -202,12 +186,12 @@
       ctl.hidden = false; ctl.style.left = (r.left - g.left + r.width / 2 - ctl.offsetWidth / 2) + 'px'; ctl.style.top = (r.top - g.top + 8) + 'px';
     }
     function slotAt(t) { var w = t && t.closest && t.closest('.wimg'); return w ? w.closest('p') : t && t.closest ? t.closest('p.drawhere') : null; }
-    page.addEventListener('mouseover', function (e) { var p = slotAt(e.target); if (p && specOf(p)) showCtl(p); else if (over && !(ctl && ctl.contains(e.target))) hideCtl(); });
-    page.addEventListener('click', function (e) { var p = slotAt(e.target); if (!p || specOf(p) || busy) return; e.preventDefault(); choose(!!p.closest('table')).then(function (f) { if (f.length) place(f, p); }); });
+    page.addEventListener('mouseover', function (e) { var p = slotAt(e.target); if (p && specOf(p) && !p.closest('table')) showCtl(p); else if (over && !(ctl && ctl.contains(e.target))) hideCtl(); });
+    page.addEventListener('click', function (e) { var p = slotAt(e.target); if (!p || busy) return; if (p.closest('table')) { e.preventDefault(); var s = specOf(p); OB.open({ k: s && s.pl, add: !s && !pairs().some(function (x) { return specOf(x.p); }) }); return; } if (specOf(p)) return; e.preventDefault(); choose(false).then(function (f) { if (f.length) place(f, p); }); });
+    page.addEventListener('input', function (e) { if (e.target.closest && e.target.closest('.ed') && table() && e.target.contains(table())) long(); });
     // files from the computer, or one photograph onto another
-    page.addEventListener('dragstart', function (e) { var p = slotAt(e.target); if (!p || !specOf(p)) return; e.dataTransfer.setData('text/x-strata-photo', key(p)); e.dataTransfer.effectAllowed = 'move'; });
     function target(e) {
-      var ty = Array.from((e.dataTransfer && e.dataTransfer.types) || []), mine = ty.indexOf('text/x-strata-photo') >= 0; if (!mine && ty.indexOf('Files') < 0) return null;
+      var ty = Array.from((e.dataTransfer && e.dataTransfer.types) || []), mine = false; if (ty.indexOf('Files') < 0) return null;
       var p = slotAt(e.target), f = !mine && e.target.closest && e.target.closest('figure.fig'), t = !mine && !p && e.target.closest && (e.target.closest('.phtb') || e.target.closest('.phbar'));
       return p || f || t ? { p: p, fig: f, all: t, mine: mine, el: p ? $('.wimg', p) || p : f ? $('.stage', f) : t } : null;
     }
@@ -216,7 +200,7 @@
     page.addEventListener('dragleave', function (e) { if (!e.relatedTarget || !page.contains(e.relatedTarget)) light(null); });
     page.addEventListener('drop', function (e) {
       var t = target(e); light(null); if (!t) return; e.preventDefault(); e.stopPropagation();
-      if (t.mine) swap(e.dataTransfer.getData('text/x-strata-photo'), key(t.p)); else if (t.fig) figure(t.fig.dataset.fig, e.dataTransfer.files); else place(e.dataTransfer.files, t.p);
+      if (t.all || (t.p && t.p.closest('table'))) OB.open({ files: Array.from(e.dataTransfer.files) }); else if (t.fig) figure(t.fig.dataset.fig, e.dataTransfer.files); else place(e.dataTransfer.files, t.p);
     });
 
     // ---- the report's own figures ----
@@ -225,15 +209,16 @@
       busy = true; A.toast('Adding the picture…');
       return putAll(files, function () {}).then(function (r) {
         busy = false; if (!r.length) return; A.pushUndo(true);
-        figs()[id] = { img: r[0].img, w: r[0].w, h: r[0].h, name: r[0].name, crop: [0, 0, 1, 1], labels: [] };
+        figs()[id] = { img: r[0].img, w: r[0].w, h: r[0].h, name: r[0].name, crop: [0, 0, 1, 1], labels: [] }; if (r[0].lo) figs()[id].lo = r[0].lo;
         A.redraw(); A.save();
       });
     }
+    OB = global.StrataObs(A, { pairs: pairs, key: key, spec: specOf, figs: figs, rowsFor: rowsFor, caption: caption, changed: changed, render: render });
     return {
-      render: render, bar: bar,
+      render: render, bar: bar, open: function (o) { OB.open(o); }, busy: function () { return OB.isOpen(); }, debug: OB.debug,
       chooseFigure: function (id) { choose(false).then(function (f) { if (f.length) figure(id, f); }); },
       /* for the Word file: which rows there are, by paragraph id */
-      rows: function (idOf) { return pairs().map(function (x) { return [idOf(x.p), idOf(x.c)]; }).filter(function (x) { return x[0] && x[1]; }); }
+      rows: function (idOf) { return pairs().map(function (x) { return [idOf(x.p), idOf(x.c), A.clean(A.text(x.c)).replace(/^Photograph\s+\d+\s*:\s*/, '')]; }).filter(function (x) { return x[0] && x[1]; }); }
     };
   };
 })(window);

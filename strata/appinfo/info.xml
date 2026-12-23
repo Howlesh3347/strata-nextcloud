@@ -5,7 +5,7 @@
     <name>Strata</name>
     <summary>Forensic engineering report workspace with live AI sync and Word export</summary>
     <description>Manage forensic engineering jobs, upload job documents, sync live with your Analysis Module AI via Job ID, edit in a Word-style workspace, and export compiled .docx reports locally.</description>
-    <version>9.9.1</version>
+    <version>9.10.0</version>
     <licence>agpl</licence>
     <author>Strata</author>
     <namespace>Strata</namespace>

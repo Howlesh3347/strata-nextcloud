@@ -165,6 +165,13 @@ class Docx {
         return $e;
     }
 
+    public static function next(\DOMNode $n): ?\DOMElement {
+        do {
+            $n = $n->nextSibling;
+        } while ($n && !$n instanceof \DOMElement);
+        return $n;
+    }
+
     public static function after(\DOMNode $new, \DOMNode $ref): void {
         $ref->parentNode->insertBefore($new, $ref->nextSibling);
     }
@@ -327,6 +334,39 @@ class Docx {
             $this->touch('[Content_Types].xml');
         }
         return $this->addRel($part, self::R . '/image', 'media/' . $name);
+    }
+
+    /** Pictures nothing in the report points to any more are taken out of the file. */
+    public function sweep(): void {
+        $kept = [];
+        foreach ($this->textParts() as $part) {
+            $rel = self::relName($part);
+            $r = $this->xml($rel)?->documentElement;
+            if (!$r) {
+                continue;
+            }
+            $x = (string)$this->xml($part)->saveXML();
+            foreach (iterator_to_array($r->childNodes) as $e) {
+                if (!$e instanceof \DOMElement || !str_ends_with($e->getAttribute('Type'), '/image') || $e->getAttribute('TargetMode') === 'External') {
+                    continue;
+                }
+                if (!str_contains($x, '="' . $e->getAttribute('Id') . '"')) {
+                    $r->removeChild($e);
+                    $this->touch($rel);
+                }
+            }
+        }
+        foreach (array_keys($this->raw) as $n) {
+            if (str_ends_with($n, '.rels')) {
+                $kept[] = isset($this->dom[$n]) ? (string)$this->dom[$n]->saveXML() : $this->raw[$n];
+            }
+        }
+        $all = implode('', $kept);
+        foreach (array_keys($this->raw) as $n) {
+            if (preg_match('~^word/media/(.+)$~', $n, $m) && !str_contains($all, 'media/' . $m[1] . '"')) {
+                unset($this->raw[$n]);
+            }
+        }
     }
 
     /** @return array{0:array<string,string>,1:array<string,string>} [id => name, name => id] */

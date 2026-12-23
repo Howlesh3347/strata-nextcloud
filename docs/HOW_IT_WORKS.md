@@ -1,4 +1,4 @@
-# The Nextcloud apps, part by part (v9.9.1)
+# The Nextcloud apps, part by part (v9.10.0)
 
 For whoever changes the apps. Installing is in the README.
 
@@ -20,7 +20,9 @@ For whoever changes the apps. Installing is in the README.
 | File | Does |
 |---|---|
 | `js/strata-app.js` | Jobs, the page, saving, hover cards, choices, figures with crop and marks, pasting, admin pages |
-| `js/strata-photos.js` | Pictures put in by hand: figures, the photo appendix, the drawing; captions from the Observations; rows |
+| `js/strata-photos.js` | Pictures put in by hand: figures and the drawing; the photo appendix as the page shows it, its rows |
+| `js/strata-obs.js` | The photographs and observations window: sources, gallery, large photograph with zoom and marks, observations, captions; writes the result into the report and reads changes back |
+| `js/strata-extract.js` | Photographs out of PDF, Word, email and zip files, in reading order, in the browser. The PDF reader (pdf.js, Apache 2.0) is in `js/vendor/` |
 | `js/strata-wordview.js` | Keeps page and Word file in step: wording, values, line kinds, formatting, new and removed lines |
 | `js/strata-word.js` | Builds the first Word file from the template in the browser (also the offline export) |
 | `lib/Word/Engine.php` | Everything done to the .docx on the server: merge, coloured copy, values, lists, pictures, photo rows, parts taken out, contents list |
@@ -33,7 +35,21 @@ For whoever changes the apps. Installing is in the README.
 ### 1.3 What a job remembers (`state`)
 `off` + `keep`: a part in both is hidden on the page only; in `off` alone it is taken out of Word. `opt`: versions picked. `fig`: pictures, crops and marks, saved one by one. Keys are `fig1`, `fig2`, `w<number>` (a line of the template) or a paragraph id (added photo rows start with `00F0`). `wb`, `wv`, `wl`, `wf`, `wkey`: what both layers looked like when they last agreed. `ai`: counts changes from outside.
 
-### 1.4 Rules that were learned the hard way
+`pho`: the photographs and observations window. `ph` is the gallery (`img` the good copy, `lo` the light one, both in the job's `sources`), `docs` the documents already read, `list` the headings (`h`) and observations (`c` the caption, `p` its photographs with `crop`, marks `m` and an `own` caption), `view` the zoom of gallery photographs. A line in the report belongs to an entry of `list` through `data-ob`, a photo row through `pl` in `state.fig`.
+
+### 1.4 Pictures: light and good
+Pictures are kept twice: 1,100 pixels for the page and the editor, up to 2,600 for the report. The download puts the good copy in (`Engine::crisp`): cut to the part that shows, 300 dots per inch, JPG. A photograph always fills the height of its row (5,670 twips in the template) and never changes it. Captions are held at two lines, measured in Segoe UI at the width of the cell.
+
+### 1.5 Fresh copies of the Word file
+Wording goes into the open file at once. Pictures, marks, photo rows and parts taken out need a fresh copy: it loads out of sight behind the one in use (`mountNext`), waits until nobody is typing, takes over the last words, the cursor and the scroll position (`here`, `there` in the plugin) and then changes places.
+
+### 1.6 Rules that were learned the hard way
+- A line with a number that Word counts itself (photo captions) is only ever reworded. Written anew, the number stands there twice.
+- Before a download, lines in tables have to agree as well. New photo rows are copies of the row above and carry its caption until then; that is why captions also travel with the rows.
+- Wording that reaches a window through Word is an echo of somebody else's change. It is saved with the text it was based on (`was`), and the server leaves it out (`stale` in the answer) when that part was saved by somebody else in the meantime.
+- The editor takes the keyboard while it opens. The frame gets the permission `focus-without-user-activation 'none'` before it goes into the page; set later it has no effect. Browsers without it fall back to handing the keyboard back.
+- Word squeezes the spaces of justified lines. The page does too (`word-spacing`), so that lines end at nearly the same words.
+- In the editor's copy yellow is darker, because white letters on yellow cannot be read when the editor is set to dark. Coloured values have no yellow there at all.
 - The editor takes the keyboard when it opens. While it is underneath, the page takes it straight back.
 - What is typed while the Word file is still being made is compared with what the page said at that moment, and sent afterwards.
 - The editor hands its changes to the server only after some seconds. The plugin asks it to do so at once (`flush`), and lines that a copy never had are put back from the page.
@@ -45,7 +61,7 @@ For whoever changes the apps. Installing is in the README.
 - In the editor's copy only: trailing blanks in the header are cut and photo rows are a hair lower, so pages fall where they do in Word.
 - Change `LINK_VERSION` in `WordService.php` whenever the plugin changes; browsers keep the old one otherwise.
 
-### 1.5 Analysis Module connection
+### 1.7 Analysis Module connection
 The client names it should spell exactly are set by an admin under Access & Purge → Client names. Address: `/apps/strata/api/v1/mcp` with a personal token. Tools: `strata_get_briefing`, `strata_list_jobs`, `strata_get_job`, `strata_get_document` (long text in parts with `offset`), `strata_update_job`, `strata_list_templates`. The answer to an update has `notes`: made-up section names, values without a colour, crops out of range, firm details and so on are left out or put right, and said so. Anything that could run in the page (scripts, frames, event attributes) is taken out of drafted text.
 
 ## 2. Deck Folders
@@ -56,7 +72,8 @@ Never against the live site.
 
 | Test | Covers | Run |
 |---|---|---|
-| `tests/word/by_hand.py` | 30 checks with mouse, keyboard and clipboard: early typing, values, pasting, closing right after typing, pictures, rows, contents list, last pages, two people | `STRATA_URL STRATA_USER STRATA_PASS` (and `…USER2`, `…PASS2`) |
+| `tests/word/photos.py` | 30 checks of the photographs and observations window, up to the downloaded file, and that Word stays usable while a picture changes | same as below |
+| `tests/word/by_hand.py` | 32 checks with mouse, keyboard and clipboard: early typing, values, pasting, closing right after typing, pictures, rows, contents list, last pages, two people | `STRATA_URL STRATA_USER STRATA_PASS` (and `…USER2`, `…PASS2`) |
 | `tests/api/mcp.py` | 33 checks of the Analysis Module connection and of saving at the same moment | same |
 | `tests/word/engine.php` | The .docx engine on its own, without a browser | `php engine.php template.docx` |
 | `tests/card_picker_test.py` | Jobs from Deck cards | see its head |

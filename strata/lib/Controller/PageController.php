@@ -49,6 +49,8 @@ class PageController extends Controller {
         if ($word !== '') {
             Util::addScript(Application::APP_ID, 'strata-wordview');
         }
+        Util::addScript(Application::APP_ID, 'strata-extract');
+        Util::addScript(Application::APP_ID, 'strata-obs');
         Util::addScript(Application::APP_ID, 'strata-photos');
         Util::addScript(Application::APP_ID, 'strata-app');
 
@@ -61,8 +63,9 @@ class PageController extends Controller {
                 'isAdmin' => $this->access->isAdmin($uid),
                 'initialJobId' => $jobId ?? '',
                 'standalone' => $standalone,
-                'appVersion' => '9.9.1',
+                'appVersion' => '9.10.0',
                 'word' => $word !== '',
+                'wordUrl' => $word,
                 'initialCardId' => (string)(int)$this->request->getParam('card', '0'),
                 'deck' => \OCP\Server::get(\OCA\Strata\Service\DeckService::class)->available(),
             ],
@@ -75,6 +78,7 @@ class PageController extends Controller {
         $csp->addAllowedConnectDomain("'self'");
         $csp->addAllowedConnectDomain('blob:');
         $csp->allowInlineStyle(true);
+        $csp->addAllowedWorkerSrcDomain("'self'"); // the PDF reader works beside the page
         if ($word !== '') {
             $host = (string)preg_replace('~^(https?://[^/]+).*$~', '$1', $word);
             $csp->addAllowedScriptDomain($host);

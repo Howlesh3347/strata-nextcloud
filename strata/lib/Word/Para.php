@@ -403,8 +403,9 @@ class Para {
                 $o[$k] = str_replace('Selawik', 'Segoe UI', Docx::val($e, 'ascii'));
             } else {
                 $o[$k] = strtolower(Docx::val($e));
-                if ($k === 'highlight' && $o[$k] === 'none') {
-                    $o[$k] = '';
+                if ($k === 'highlight') {
+                    // the editor's copy shows the template's yellow darker (see Engine::fonts)
+                    $o[$k] = ['none' => '', 'darkyellow' => 'yellow'][$o[$k]] ?? $o[$k];
                 }
             }
         }

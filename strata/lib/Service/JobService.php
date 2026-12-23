@@ -443,8 +443,18 @@ class JobService {
         if (isset($payload['slot_id']) && is_string($payload['slot_id']) && trim($payload['slot_id']) !== '') {
             $slotId = trim($payload['slot_id']);
         }
+        // wording that came to this window from Word (`was` = the text it had before): left out when somebody saved that part since
+        $stale = [];
+        foreach (is_array($payload['was'] ?? null) ? $payload['was'] : [] as $k => $w) {
+            if (is_string($w) && PatchGuard::clean($w) !== (string)($blocks[$this->normalizeBlockKey((string)$k)] ?? '')) {
+                $stale[] = (string)$k;
+            }
+        }
         if (isset($payload['state']) && is_array($payload['state'])) {
             $in = $payload['state'];
+            if ($stale) {
+                unset($in['wb'], $in['wl'], $in['wv'], $in['wf']); // what goes with that wording
+            }
             if (isset($in['fig']) && is_array($in['fig'])) {
                 // one picture at a time, so two people adding pictures keep each other's
                 $fig = is_array($state['fig'] ?? null) ? $state['fig'] : [];
@@ -461,7 +471,7 @@ class JobService {
         }
         if (isset($payload['blocks']) && is_array($payload['blocks'])) {
             foreach ($payload['blocks'] as $k => $html) {
-                if (is_string($html)) {
+                if (is_string($html) && !in_array((string)$k, $stale, true)) {
                     $blocks[$this->normalizeBlockKey((string)$k)] = PatchGuard::clean($html);
                 }
             }
@@ -565,7 +575,8 @@ class JobService {
             ->where($qb->expr()->eq('id', $qb->createNamedParameter($jobId)));
         $qb->executeStatement();
 
-        return $this->getJob($jobId);
+        $out = $this->getJob($jobId);
+        return $out !== null && $stale ? $out + ['stale' => $stale] : $out;
     }
 
     private function normalizeBlockKey(string $k): string {
