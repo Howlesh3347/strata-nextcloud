@@ -1,4 +1,4 @@
-# The Nextcloud apps, part by part (v9.10.0)
+# The Nextcloud apps, part by part (v9.11.0)
 
 For whoever changes the apps. Installing is in the README.
 
@@ -22,7 +22,7 @@ For whoever changes the apps. Installing is in the README.
 | `js/strata-app.js` | Jobs, the page, saving, hover cards, choices, figures with crop and marks, pasting, admin pages |
 | `js/strata-photos.js` | Pictures put in by hand: figures and the drawing; the photo appendix as the page shows it, its rows |
 | `js/strata-obs.js` | The photographs and observations window: sources, gallery, large photograph with zoom and marks, observations, captions; writes the result into the report and reads changes back |
-| `js/strata-extract.js` | Photographs out of PDF, Word, email and zip files, in reading order, in the browser. The PDF reader (pdf.js, Apache 2.0) is in `js/vendor/` |
+| `js/strata-extract.js` | Whole pages (`sheets`) and readable emails (`mail`); photographs out of PDF, Word, email and zip files, in reading order, in the browser. The PDF reader (pdf.js, Apache 2.0) is in `js/vendor/` |
 | `js/strata-wordview.js` | Keeps page and Word file in step: wording, values, line kinds, formatting, new and removed lines |
 | `js/strata-word.js` | Builds the first Word file from the template in the browser (also the offline export) |
 | `lib/Word/Engine.php` | Everything done to the .docx on the server: merge, coloured copy, values, lists, pictures, photo rows, parts taken out, contents list |
@@ -33,7 +33,11 @@ For whoever changes the apps. Installing is in the README.
 | `lib/Controller/McpController.php` | The Analysis Module connection (MCP) |
 
 ### 1.3 What a job remembers (`state`)
-`off` + `keep`: a part in both is hidden on the page only; in `off` alone it is taken out of Word. `opt`: versions picked. `fig`: pictures, crops and marks, saved one by one. Keys are `fig1`, `fig2`, `w<number>` (a line of the template) or a paragraph id (added photo rows start with `00F0`). `wb`, `wv`, `wl`, `wf`, `wkey`: what both layers looked like when they last agreed. `ai`: counts changes from outside.
+`off` + `keep`: a part in both is hidden on the page only; in `off` alone it is taken out of Word. `opt`: versions picked. `fig`: pictures, crops and marks, saved one by one. Keys are `fig1`, `fig2`, `w<number>` (a line of the template) or a paragraph id (added photo rows start with `00F0`). `wb`, `wv`, `wl`, `wf`, `wkey`: what both layers looked like when they last agreed. `ttl`: headings chosen or typed. `ai`: counts changes from outside.
+
+Undo (`strata-app.js`): one list of snapshots with the page, the values and the state. Typing in one line is one step. Changes from colleagues and from Word are worked into the older snapshots (`rebase`), so undo never takes back somebody else's work.
+
+Line classes on the page: `n n2 n3` numbered, `u` plain, `bl` bullet, `al` with `a b c` letters, `q` quote, `sb` subheading, `cap` caption, `h3`. The plugin's `makeKind` gives them their look in Word, `again` starts a list afresh.
 
 `pho`: the photographs and observations window. `ph` is the gallery (`img` the good copy, `lo` the light one, both in the job's `sources`), `docs` the documents already read, `list` the headings (`h`) and observations (`c` the caption, `p` its photographs with `crop`, marks `m` and an `own` caption), `view` the zoom of gallery photographs. A line in the report belongs to an entry of `list` through `data-ob`, a photo row through `pl` in `state.fig`.
 
@@ -60,6 +64,11 @@ Wording goes into the open file at once. Pictures, marks, photo rows and parts t
 - The template's yellow means "decide this". It goes once something is decided, and stays on the rest.
 - In the editor's copy only: trailing blanks in the header are cut and photo rows are a hair lower, so pages fall where they do in Word.
 - Change `LINK_VERSION` in `WordService.php` whenever the plugin changes; browsers keep the old one otherwise.
+- A line taken out on the page is remembered (`dels`) for as long as the job is open. A fresh copy made just before would otherwise bring it back.
+- A new line in Word takes the look of its neighbour, bold and italics included. `own` clears that first.
+- New points take the list of the template's points (`styleOfList`), or they count 1.1 in section 7.
+- Numbers of figures may be a `fldSimple` in the template. It is a result, never wording.
+- Highlighting can sit on the paragraph mark or an empty run as well as on the words.
 
 ### 1.7 Analysis Module connection
 The client names it should spell exactly are set by an admin under Access & Purge → Client names. Address: `/apps/strata/api/v1/mcp` with a personal token. Tools: `strata_get_briefing`, `strata_list_jobs`, `strata_get_job`, `strata_get_document` (long text in parts with `offset`), `strata_update_job`, `strata_list_templates`. The answer to an update has `notes`: made-up section names, values without a colour, crops out of range, firm details and so on are left out or put right, and said so. Anything that could run in the page (scripts, frames, event attributes) is taken out of drafted text.
@@ -72,6 +81,7 @@ Never against the live site.
 
 | Test | Covers | Run |
 |---|---|---|
+| `tests/word/everyday.py` | 47 checks of a normal working day: undo, pasting, lists, looks reaching Word, pictures in the text, choices, addresses, search, emails | same as below |
 | `tests/word/photos.py` | 30 checks of the photographs and observations window, up to the downloaded file, and that Word stays usable while a picture changes | same as below |
 | `tests/word/by_hand.py` | 32 checks with mouse, keyboard and clipboard: early typing, values, pasting, closing right after typing, pictures, rows, contents list, last pages, two people | `STRATA_URL STRATA_USER STRATA_PASS` (and `…USER2`, `…PASS2`) |
 | `tests/api/mcp.py` | 33 checks of the Analysis Module connection and of saving at the same moment | same |

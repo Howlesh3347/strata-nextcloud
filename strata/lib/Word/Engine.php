@@ -309,6 +309,12 @@ class Engine {
         // the editor writes these in an order Word does not accept
         $order = array_flip(['start', 'numFmt', 'lvlRestart', 'isLgl', 'suff', 'lvlText', 'lvlPicBulletId', 'legacy', 'lvlJc', 'pPr', 'rPr']);
         foreach (Docx::kids($a, 'lvl') as $l) {
+            // "not in legal style" is said by leaving it out: some programs only look whether it is there
+            foreach (Docx::kids($l, 'isLgl') as $x) {
+                if (in_array(Docx::val($x), ['false', '0', 'off'], true)) {
+                    Docx::drop($x);
+                }
+            }
             $k = Docx::kids($l);
             usort($k, static fn ($x, $y) => ($order[$x->localName] ?? 99) <=> ($order[$y->localName] ?? 99));
             foreach ($k as $x) {
@@ -344,6 +350,34 @@ class Engine {
         $list[$numId] = (string)$max;
         $done[$m] = $list;
         return (string)$max;
+    }
+
+    /** The paragraph style that a list in the editor's file belongs to, by its name in the report. '' when it belongs to none. */
+    private static function styleOfList(Docx $m, Docx $e, string $numId): string {
+        $abs = '';
+        foreach (Docx::kids($e->xml('word/numbering.xml')?->documentElement, 'num') as $n) {
+            if (Docx::val($n, 'numId') === $numId) {
+                $abs = Docx::val(Docx::kid($n, 'abstractNumId'));
+            }
+        }
+        $same = [$numId => true];
+        foreach (Docx::kids($e->xml('word/numbering.xml')?->documentElement, 'num') as $n) {
+            if ($abs !== '' && Docx::val(Docx::kid($n, 'abstractNumId')) === $abs) {
+                $same[Docx::val($n, 'numId')] = true;
+            }
+        }
+        $byName = [];
+        foreach (Docx::kids($m->xml('word/styles.xml')?->documentElement, 'style') as $s) {
+            $byName[strtolower(Docx::val(Docx::kid($s, 'name')))] = Docx::val($s, 'styleId');
+        }
+        foreach (Docx::kids($e->xml('word/styles.xml')?->documentElement, 'style') as $s) {
+            $np = Docx::kid(Docx::kid($s, 'pPr'), 'numPr');
+            $name = strtolower(Docx::val(Docx::kid($s, 'name')));
+            if ($np && isset($same[Docx::val(Docx::kid($np, 'numId'))]) && !str_starts_with($name, 'heading') && isset($byName[$name])) {
+                return $byName[$name];
+            }
+        }
+        return '';
     }
 
     /** Dot points typed in Strata where the template has no pattern for them. @param string[] $ids */
@@ -466,9 +500,10 @@ class Engine {
      * The template's yellow says "decide this". It goes once the engineer has: words that were replaced, and versions that were
      * picked. It stays on words still as the template has them, on placeholders, and on values that are not sure yet.
      * @param array $spans coloured values by paragraph id  @param array<string,string> $opts versions picked
+     * In the finished report ($final) it also goes from wording that is standard: only what is still open keeps it.
      * @param string[] $own paragraphs with yellow the engineer put there  @param string[] $picked1 whole paragraphs that were picked
      */
-    public static function specks(Docx $m, Docx $tpl, array $spans = [], array $opts = [], array $own = [], array $picked1 = []): void {
+    public static function specks(Docx $m, Docx $tpl, array $spans = [], array $opts = [], array $own = [], array $picked1 = [], bool $final = false): void {
         $part = 'word/document.xml';
         $runs = static function (\DOMElement $p): array {
             $o = [];
@@ -492,6 +527,12 @@ class Engine {
         }
         foreach (Docx::all($m->xml($part), 'p') as $p) {
             $was = $had[Docx::pid($p)] ?? null;
+            if ($final && !in_array(Docx::pid($p), $own, true) && !$runs($p)) {
+                foreach (Docx::all(Docx::kid(Docx::kid($p, 'pPr'), 'rPr'), 'highlight') as $h) {
+                    Docx::drop($h);
+                    $m->touch($part);
+                }
+            }
             if (!$was || in_array(Docx::pid($p), $own, true)) {
                 continue;
             }
@@ -500,14 +541,14 @@ class Engine {
                 $picked = in_array(Docx::pid($p), $picked1, true);
                 foreach ($spans[Docx::pid($p)] ?? [] as $s) {
                     if ((int)$s[0] < $i + mb_strlen($t) && (int)$s[0] + mb_strlen((string)$s[1]) > $i) {
-                        $open = $open || in_array($s[3] ?? '', ['r', 'o'], true);
+                        $open = $open || ($final ? ($s[3] ?? '') === 'r' || (($s[3] ?? '') === 'o' && !in_array($t, $was, true) && !in_array((string)$s[1], $was, true)) : in_array($s[3] ?? '', ['r', 'o'], true));
                         if (preg_match('/^st:o:([^:]+):(.*)$/', (string)$s[2], $x)) {
                             $picked = ($opts[$x[1]] ?? '') !== '' && $opts[$x[1]] === $x[2];
                             $open = $open || !$picked;
                         }
                     }
                 }
-                if ($open || preg_match('/X[A-Za-z0-9\[\]]+X|\bXX+\b|Choose one/i', $t) || (in_array($t, $was, true) && !$picked && preg_match('/[\p{L}\p{N}]/u', $t))) {
+                if ($open || preg_match('/X[A-Za-z0-9\[\]]+X|\bXX+\b|Choose one/i', $t) || (!$final && in_array($t, $was, true) && !$picked && preg_match('/[\p{L}\p{N}]/u', $t))) {
                     continue;
                 }
                 Para::format($p, $i, $i + mb_strlen($t), ['highlight' => '']);
@@ -522,7 +563,7 @@ class Engine {
      * @param array<string,list<array{0:int,1:string,2:string,3:string}>> $spans paragraph id => [position, text, tag, colour]
      * @param string[] $off
      */
-    public static function view(string $master, array $marks, array $spans, array $off, ?callable $picture = null): string {
+    public static function view(string $master, array $marks, array $spans, array $off, ?callable $picture = null, string $today = ''): string {
         $d = Docx::load($master);
         // Segoe UI only exists on Windows. The editor's copy uses Selawik, the free font made to the same measurements,
         // so lines and pages break where they do in Word. The report itself keeps Segoe UI.
@@ -532,6 +573,8 @@ class Engine {
             }
         }
         self::leaveOut($d, $marks, $off);
+        self::figureNumbers($d);
+        self::dates($d, $today);
         self::easeForEditor($d, $picture);
         // in the editor the letter colour says it: green, orange or red. Yellow is left for choices still to be made
         self::unmark($d, $spans, true);
@@ -1341,6 +1384,9 @@ class Engine {
                 $np = Docx::mk($p, 'numPr');
                 $np->appendChild(Docx::mk($p, 'ilvl', ['val' => 0]));
                 $np->appendChild(Docx::mk($p, 'numId', ['val' => 0]));
+            } elseif (!$np && $es['num'] !== '' && $m && $e && ($own = self::styleOfList($m, $e, $nid)) !== '') {
+                // that list belongs to a style (the report's 5.1, 5.2 and so on): the line gets the style, not a list of its own
+                $put('pStyle', Docx::mk($p, 'pStyle', ['val' => $own]));
             } elseif (!$np && $es['num'] !== '' && $m && $e && ($new = self::bringList($m, $e, $nid)) !== '') {
                 $np = Docx::mk($p, 'numPr');
                 $np->appendChild(Docx::mk($p, 'ilvl', ['val' => $lvl]));
@@ -1452,6 +1498,8 @@ class Engine {
             foreach (Para::slots($src) as $s) {
                 if ($s['c'] === '') {
                     $rp = Docx::kid($s['r'], 'rPr');
+                    // a line that is new itself has no older copy to compare with: its own look is what the new line starts from
+                    $bf = Para::fmt($s['r']);
                     break;
                 }
             }
@@ -1501,7 +1549,10 @@ class Engine {
 
     private static function addRow(Docx $m, \DOMElement $tr, array &$at, array &$log): void {
         $src = null;
-        foreach (['previousSibling', 'nextSibling'] as $dir) {
+        // a row just below the heading row is made like the one after it, not like the heading
+        $rows = Docx::kids($tr->parentNode, 'tr');
+        $second = isset($rows[1], $rows[2]) && $rows[1] === $tr;
+        foreach ($second ? ['nextSibling', 'previousSibling'] : ['previousSibling', 'nextSibling'] as $dir) {
             for ($s = $tr->$dir; $s && !$src; $s = $s->$dir) {
                 if (!$s instanceof \DOMElement) {
                     continue;
@@ -1769,8 +1820,9 @@ class Engine {
                 return false;
             }
             $wide = Docx::up($p, 'tbl') ? 0 : 1;
+            $token = preg_match('/^\s*(XPut\w+X|PutDrawingHereX)\s*$/', $p->textContent) === 1;
             foreach (Docx::kids($p) as $k) {
-                if ($k->localName !== 'pPr' && preg_match('/^\s*XPut\w+X\s*$/', $p->textContent)) {
+                if ($k->localName !== 'pPr' && $token) {
                     Docx::drop($k);
                 }
             }
@@ -1885,8 +1937,11 @@ class Engine {
         $mar = Docx::kid($sec, 'pgMar');
         $col = ((int)Docx::val(Docx::kid($sec, 'pgSz'), 'w') - (int)Docx::val($mar, 'left') - (int)Docx::val($mar, 'right')) * 635;
         if ($wide) {
-            $cx = $col;
+            // a drawing takes the whole page; a picture in the text the room the template gives its own figures
+            $text = str_starts_with($pid, '00F0');
+            $cx = $text ? min($col, 5040000) : $col;
             $cy = $cx * $ch / $cw;
+            $tall = $text ? 3780000 : $tall;
         }
         $cell = null;
         if ($row && Docx::val($row, 'hRule') === 'exact') {
@@ -2045,6 +2100,212 @@ class Engine {
         return $first !== null;
     }
 
+    /**
+     * The fields of a paragraph that Word works out itself. @return list<array{0:string,1:\DOMElement[],2:?\DOMElement}>
+     * what it is, the texts of its result, and the run it starts with
+     */
+    private static function fields(\DOMElement $p): array {
+        $o = [];
+        $on = null;
+        foreach (Docx::all($p, 'r') as $r) {
+            if (Docx::up($r, 'p') !== $p) {
+                continue;
+            }
+            foreach (Docx::kidsAny($r) as $k) {
+                if (Docx::is($k, 'fldChar')) {
+                    $t = Docx::val($k, 'fldCharType');
+                    if ($t === 'begin') {
+                        $on = ['', [], $r, false];
+                    } elseif ($t === 'separate' && $on) {
+                        $on[3] = true;
+                    } elseif ($t === 'end' && $on) {
+                        $o[] = array_slice($on, 0, 3);
+                        $on = null;
+                    }
+                } elseif ($on && Docx::is($k, 'instrText')) {
+                    $on[0] .= $k->textContent;
+                } elseif ($on && $on[3] && Docx::is($k, 't')) {
+                    $on[1][] = $k;
+                }
+            }
+        }
+        return $o;
+    }
+
+    /** A field in Word's short form is written out in full: the editor hands over only those. */
+    public static function longFields(Docx $m): void {
+        $part = 'word/document.xml';
+        foreach (Docx::all($m->xml($part), 'fldSimple') as $f) {
+            if (!$f->parentNode) {
+                continue;
+            }
+            $in = Docx::kids($f);
+            $rp = $in && Docx::is($in[0], 'r') ? Docx::kid($in[0], 'rPr') : null;
+            $run = static function (string $kid, array $at, string $text = '') use ($f, $rp): void {
+                $r = Docx::mk($f, 'r');
+                if ($rp) {
+                    $r->appendChild($rp->cloneNode(true));
+                }
+                $k = Docx::mk($r, $kid, $at);
+                if ($text !== '') {
+                    $k->setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+                    $k->appendChild($r->ownerDocument->createTextNode($text));
+                }
+                $r->appendChild($k);
+                $f->parentNode->insertBefore($r, $f);
+            };
+            $run('fldChar', ['fldCharType' => 'begin']);
+            $run('instrText', [], Docx::val($f, 'instr'));
+            $run('fldChar', ['fldCharType' => 'separate']);
+            foreach ($in as $k) {
+                $f->parentNode->insertBefore($k, $f);
+            }
+            $run('fldChar', ['fldCharType' => 'end']);
+            Docx::drop($f);
+            $m->touch($part);
+        }
+    }
+
+    /** Figures are numbered through, in the order they stand in the report. */
+    public static function figureNumbers(Docx $m): void {
+        $part = 'word/document.xml';
+        $n = 0;
+        foreach (Docx::all($m->xml($part), 'p') as $p) {
+            if (Docx::up($p, 'Fallback', Docx::MC) || !Docx::all($p, 'instrText')) {
+                continue;
+            }
+            foreach (self::fields($p) as [$what, $ts, $r]) {
+                if (!preg_match('/^\s*SEQ\s+Figure\b/i', $what)) {
+                    continue;
+                }
+                $n++;
+                // before 9.11.0 the number could be typed in front of the field a second time ("Figure 11")
+                for ($b = $r->previousSibling; $b && !Docx::is($b, 'r'); $b = $b->previousSibling);
+                $t = $b ? (Docx::kids($b, 't') ?: [null]) : [null];
+                $t = end($t);
+                if ($t && preg_match('/^(.*Figure\s+)\d+$/su', $t->textContent, $x)) {
+                    Docx::setT($t, $x[1]);
+                    $m->touch($part);
+                }
+                foreach ($ts as $i => $t) {
+                    if ($t->textContent !== ($i ? '' : (string)$n)) {
+                        Docx::setT($t, $i ? '' : (string)$n);
+                        $m->touch($part);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Dates that Word fills in itself say today's date, as they will as soon as Word opens the file. */
+    public static function dates(Docx $d, string $today): void {
+        $day = preg_match('/^\d{4}-\d\d-\d\d$/', $today) ? \DateTimeImmutable::createFromFormat('!Y-m-d', $today) : false;
+        if (!$day) {
+            return;
+        }
+        $as = ['dddd' => 'l', 'ddd' => 'D', 'dd' => 'd', 'd' => 'j', 'MMMM' => 'F', 'MMM' => 'M', 'MM' => 'm', 'M' => 'n', 'yyyy' => 'Y', 'yy' => 'y'];
+        foreach ($d->textParts() as $part) {
+            foreach (Docx::all($d->xml($part), 'p') as $p) {
+                foreach (Docx::all($p, 'instrText') ? self::fields($p) : [] as [$what, $ts]) {
+                    if (!$ts || !preg_match('/^\s*DATE\b(?:.*?\\\\@\s*(?:"([^"]*)"|(\S+)))?/s', $what, $x)) {
+                        continue;
+                    }
+                    $f = ($x[1] ?? '') ?: ($x[2] ?? '') ?: 'd/MM/yyyy';
+                    if (preg_match('/[hHms]/', $f)) {
+                        continue;
+                    }
+                    foreach (Docx::all($p, 'highlight') as $h) {
+                        Docx::drop($h);
+                        $d->touch($part);
+                    }
+                    $say = (string)preg_replace_callback('/d{1,4}|M{1,4}|y{4}|y{2}/', static fn ($q) => $day->format($as[$q[0]]), $f);
+                    foreach ($ts as $i => $t) {
+                        if ($t->textContent !== ($i ? '' : $say)) {
+                            Docx::setT($t, $i ? '' : $say);
+                            $d->touch($part);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Pictures put into the text in Strata: each gets a line for the picture and a caption line below it, made like the
+     * template's own figure. Lines of pictures that were taken out again go.
+     * @param list<array{0:string,1:string,2:string,3:string}> $want ids of the picture's line, of its caption ('' for none), of
+     *        the line before it, and the caption's words  @param string[] $had ids placed here before
+     * @return string[] ids that are in the file now
+     */
+    public static function textPics(Docx $m, Docx $tpl, array $want, array $had): array {
+        $part = 'word/document.xml';
+        $doc = $m->xml($part);
+        $at = [];
+        foreach (Docx::all($doc, 'p') as $p) {
+            if (!Docx::up($p, 'Fallback', Docx::MC)) {
+                $at[Docx::pid($p)] ??= $p;
+            }
+        }
+        $id = static fn ($s): string => is_string($s) && preg_match('/^[0-9A-F]{8}$/', $s) ? $s : '';
+        $cap = null;
+        foreach (Docx::all($tpl->xml($part), 'p') as $p) {
+            if (preg_match('/SEQ\s+Figure\b/i', implode('', array_map(static fn ($n) => $n->textContent, Docx::all($p, 'instrText'))) . implode('', array_map(static fn ($n) => Docx::val($n, 'instr'), Docx::all($p, 'fldSimple')))) && !Docx::up($p, 'Fallback', Docx::MC)) {
+                $cap = $p;
+                if (Docx::all($p, 'fldChar')) {
+                    break;
+                }
+            }
+        }
+        $now = [];
+        foreach ($want as $w) {
+            [$pic, $c, $after] = [$id($w[0] ?? ''), $id($w[1] ?? ''), $id($w[2] ?? '')];
+            if ($pic === '') {
+                continue;
+            }
+            if (!isset($at[$pic])) {
+                $ref = $at[$after] ?? null;
+                if (!$ref) {
+                    continue;
+                }
+                while (Docx::up($ref, 'tbl') && Docx::up($ref, 'tbl')->parentNode) {
+                    $ref = Docx::up($ref, 'tbl');
+                }
+                $n = Docx::mk($doc->documentElement, 'p');
+                $pp = Docx::mk($n, 'pPr');
+                $pp->appendChild(Docx::mk($pp, 'keepNext'));
+                $pp->appendChild(Docx::mk($pp, 'spacing', ['before' => '120', 'after' => '120']));
+                $pp->appendChild(Docx::mk($pp, 'jc', ['val' => 'center']));
+                $n->appendChild($pp);
+                Docx::setPid($n, $pic);
+                Docx::after($n, $ref);
+                $at[$pic] = $n;
+                $m->touch($part);
+            }
+            // a caption that is only words (the file was made from the page just now) gets its number as well
+            if ($c !== '' && $cap && (!isset($at[$c]) || !Docx::all($at[$c], 'instrText'))) {
+                $n = $doc->importNode($cap, true);
+                Docx::setPid($n, $c);
+                Docx::after($n, $at[$pic]);
+                Docx::drop($at[$c] ?? null);
+                $at[$c] = $n;
+                $m->touch($part);
+                self::longFields($m);
+                self::afterNumber($n, ': ' . Para::norm((string)($w[3] ?? '')));
+                foreach (Docx::all($n, 'highlight') as $h) {
+                    Docx::drop($h);
+                }
+            }
+            array_push($now, ...array_filter([$pic, $c]));
+        }
+        foreach (array_diff($had, $now) as $gone) {
+            if (isset($at[$gone]) && $at[$gone]->parentNode) {
+                Docx::drop($at[$gone]);
+                $m->touch($part);
+            }
+        }
+        return array_values(array_unique($now));
+    }
+
     private static function para(Docx $d, string $pid): ?\DOMElement {
         foreach (Docx::all($d->xml('word/document.xml'), 'p') as $x) {
             if (Docx::pid($x) === $pid && !Docx::up($x, 'Fallback', Docx::MC)) {
@@ -2106,6 +2367,19 @@ class Engine {
     public static function hasPicture(Docx $m, string $pid): bool {
         $p = self::para($m, $pid);
         return $p && Docx::all($p, 'blip', Docx::A);
+    }
+
+    /** A drawing stands here: the words that kept its place go, also when only part of them was left. */
+    public static function noToken(Docx $m, string $pid): void {
+        $p = self::para($m, $pid);
+        if ($p && preg_match('/^\s*X?PutDrawingHereX\s*$/', $p->textContent)) {
+            foreach (Docx::kids($p, 'r') as $r) {
+                if (Docx::kid($r, 't') && !Docx::all($r, 'drawing') && !Docx::all($r, 'pict')) {
+                    Docx::drop($r);
+                    $m->touch('word/document.xml');
+                }
+            }
+        }
     }
 
     /** Take a picture out again: what the template had there comes back. */

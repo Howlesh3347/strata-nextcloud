@@ -2,9 +2,9 @@
 
 A workspace for engineering reports inside Nextcloud. Fill in a report on a clean page, with the real Word file live underneath, and download it in your own firm's template.
 
-- **Two layers.** *Simplified View* shows the report as a page: coloured values (sure, check, not found), the source of each value on hover, choices on right-click. *Word View* is the actual .docx in ONLYOFFICE. They stay in step in both directions, also with several people at once.
+- **Two layers.** *Simplified View* shows the report as a page: coloured values (sure, check, not found), the source of each value on hover, choices on a click, undo for everything. *Word View* is the actual .docx in ONLYOFFICE. They stay in step in both directions, also with several people at once.
 - **Your template stays yours.** Only what you change is changed. Cover, headers, numbering and formatting are left as they are in your Word file.
-- **Pictures.** Drop files on a figure, crop, add labels, an outline and a north mark.
+- **Pictures.** Drop files on a figure or pick them from the job's documents, crop, add labels, an outline and a north mark. Pictures in the text get a numbered caption.
 - **Photographs and observations.** One window takes photographs out of the job's documents, groups them into observations with one caption each, and fills the Observations section and the photo appendix. Word is kept light while you work and gets the good copies in the download.
 - **AI connection.** Any assistant that supports remote MCP can read a job's documents and draft into it, with a personal token. It says what it left out and why.
 - **Deck.** With the Deck Folders app, each Deck card is a real folder with its attachments, and a job can start from a card.
@@ -46,6 +46,8 @@ pip install playwright lxml pillow && playwright install chromium
 export STRATA_URL=http://localhost:8888/index.php STRATA_USER=... STRATA_PASS=...
 python3 tests/api/mcp.py
 python3 tests/word/by_hand.py
+python3 tests/word/everyday.py
+python3 tests/word/photos.py
 php tests/word/engine.php your-template.docx
 ```
 

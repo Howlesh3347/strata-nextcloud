@@ -203,7 +203,9 @@ class Para {
     public static function newRun(\DOMElement $near, ?\DOMElement $rPr, string $text): \DOMElement {
         $r = Docx::mk($near, 'r');
         if ($rPr) {
-            $pr = $near->ownerDocument->importNode($rPr, true);
+            // a copy first: importNode hands back the very same node when it comes from this document, which would take the
+            // look away from the line it was borrowed from
+            $pr = $near->ownerDocument->importNode($rPr->cloneNode(true), true);
             foreach (Docx::kids($pr, 'rPrChange') as $x) {
                 Docx::drop($x);
             }

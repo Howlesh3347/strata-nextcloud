@@ -50,7 +50,9 @@
           if (n >= doc.numPages) return Promise.resolve();
           var no = ++n; say(name + ', page ' + no + ' of ' + doc.numPages);
           return doc.getPage(no).then(function (page) {
-            return page.getOperatorList().then(function (ops) {
+            return Promise.all([page.getOperatorList(), page.getTextContent().catch(function () { return { items: [] }; })]).then(function (r2) {
+              var ops = r2[0], tags = r2[1].items.filter(function (x) { return /^\s*(photo(graph)?|image)\s*#?\d+\s*$/i.test(x.str); }).map(function (x) { return { t: x.str.trim(), x: x.transform[4] + (x.width || 0) / 2, y: -x.transform[5] }; });
+              function called(q) { var best = '', gap = 40; tags.forEach(function (t) { var dy = t.y < q.top ? q.top - t.y : t.y > q.bot ? t.y - q.bot : 0, dx = t.x < q.x - 10 ? 1e3 : t.x > q.x + q.w + 10 ? 1e3 : 0; if (dy + dx < gap) { gap = dy + dx; best = t.t; } }); return best; }
               var m = [1, 0, 0, 1, 0, 0], st = [], hits = [], O = L.OPS;
               ops.fnArray.forEach(function (fn, i) {
                 var a = ops.argsArray[i];
@@ -73,13 +75,14 @@
                   var c = pixels(img, L.ImageKind); if (!c) return null;
                   var k = mark(c); if (seen[k]) return null; seen[k] = 1;
                   if (q.turn) { var z = document.createElement('canvas'), s = q.turn % 180; z.width = s ? c.height : c.width; z.height = s ? c.width : c.height; var x = z.getContext('2d'); x.translate(z.width / 2, z.height / 2); x.rotate(q.turn * Math.PI / 180); x.drawImage(c, -c.width / 2, -c.height / 2); c = z; }
-                  return new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', 0.93); }).then(function (b) { if (b) out.push({ file: b, name: name.replace(/\.pdf$/i, '') + ', page ' + no }); });
+                  return new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', 0.93); }).then(function (b) { if (b) { var tag = called(q); out.push({ file: b, name: (tag ? tag + ', ' : '') + name.replace(/\.pdf$/i, '') + ', page ' + no }); } });
                 });
               }, Promise.resolve());
             }).then(function () { page.cleanup(); return next(); });
           });
         }
-        return next().then(function () { doc.destroy(); return out; });
+        // several photographs on one page: say which one
+        return next().then(function () { var by = {}; out.forEach(function (x) { (by[x.name] = by[x.name] || []).push(x); }); Object.keys(by).forEach(function (k) { if (by[k].length > 1) by[k].forEach(function (x, i) { x.name = k + ', picture ' + (i + 1); }); }); doc.destroy(); return out; });
       }, function (e) { throw new Error('“' + name + '” could not be read' + (e && e.name === 'PasswordException' ? ': it has a password' : '')); });
     });
   }
@@ -118,6 +121,30 @@
     if (!/base64/i.test(h('Content-Transfer-Encoding'))) return [];
     try { return [{ name: nm || 'attachment', type: t, data: bin(atob(body.replace(/[^A-Za-z0-9+/=]/g, ''))) }]; } catch (e) { return []; }
   }
+  /* the email as a person reads it. Only plain formatting is kept: nothing in it can run or load anything */
+  function mail(raw) {
+    function words(s) { return String(s || '').replace(/\?=\s+=\?/g, '?==?').replace(/=\?([^?]+)\?([BQ])\?([^?]*)\?=/gi, function (_, cs, k, t) { try { return new TextDecoder(cs).decode(bin(/b/i.test(k) ? atob(t) : t.replace(/_/g, ' ').replace(/=([0-9A-F]{2})/gi, function (_, h) { return String.fromCharCode(parseInt(h, 16)); }))); } catch (e) { return t; } }); }
+    var out = { html: '', text: '', files: [] };
+    (function part(raw, top) {
+      var i = raw.search(/\r?\n\r?\n/), head = (i < 0 ? raw : raw.slice(0, i)).replace(/\r?\n[ \t]+/g, ' '), body = i < 0 ? '' : raw.slice(i).replace(/^\r?\n\r?\n/, '');
+      function h(n) { return (new RegExp('^' + n + ':\\s*(.*)$', 'im').exec(head) || ['', ''])[1].trim(); }
+      if (top) { out.from = words(h('From')); out.to = words(h('To')); out.date = h('Date'); out.subject = words(h('Subject')); var d = new Date(out.date); if (!isNaN(d)) out.date = d.toLocaleString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+      var type = h('Content-Type') || 'text/plain', bd = /boundary="?([^";]+)"?/i.exec(type);
+      if (/^multipart\//i.test(type) && bd) { body.split('--' + bd[1]).slice(1).forEach(function (p) { if (p.slice(0, 2) !== '--') part(p.replace(/^\r?\n/, '')); }); return; }
+      var nm = words((/(?:file)?name\*?="?(?:utf-8'')?([^";]+)"?/i.exec(h('Content-Disposition')) || /name="?([^";]+)"?/i.exec(type) || ['', ''])[1]); try { nm = decodeURIComponent(nm); } catch (e) {}
+      if (nm || /attachment/i.test(h('Content-Disposition')) || !/^text\/(plain|html)/i.test(type)) { if (nm && !/^image\d*\.(png|gif|jpe?g)$/i.test(nm)) out.files.push(nm); return; }
+      var enc = h('Content-Transfer-Encoding').toLowerCase(), cs = (/charset="?([^";\s]+)"?/i.exec(type) || ['', 'utf-8'])[1], t = body;
+      if (enc === 'base64') try { t = atob(body.replace(/[^A-Za-z0-9+/=]/g, '')); } catch (e) {} else if (enc === 'quoted-printable') t = body.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, function (_, x) { return String.fromCharCode(parseInt(x, 16)); });
+      try { t = new TextDecoder(cs).decode(bin(t)); } catch (e) { t = new TextDecoder().decode(bin(t)); }
+      if (/^text\/html/i.test(type)) out.html = out.html || t; else out.text = out.text || t.trim();
+    })(raw, true);
+    if (out.html) {
+      var d = new DOMParser().parseFromString(out.html, 'text/html'), OK = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, UL: 1, OL: 1, LI: 1, TABLE: 1, TBODY: 1, THEAD: 1, TR: 1, TD: 1, TH: 1, DIV: 1, H1: 1, H2: 1, H3: 1, H4: 1, BLOCKQUOTE: 1, HR: 1 }, to = document.createElement('div');
+      (function copy(from, into) { Array.from(from.childNodes).forEach(function (c) { if (c.nodeType === 3) { into.appendChild(document.createTextNode(c.nodeValue)); return; } if (c.nodeType !== 1 || /^(STYLE|SCRIPT|HEAD|TITLE|META|LINK|OBJECT|IFRAME|IMG|SVG)$/i.test(c.tagName)) return; var n = OK[c.tagName] ? document.createElement(c.tagName) : into; if (n !== into) into.appendChild(n); copy(c, n); }); })(d.body, to);
+      out.html = to.textContent.trim() ? to.innerHTML : '';
+    }
+    return Promise.resolve(out);
+  }
   function fromEml(blob, name, say) {
     return blob.arrayBuffer().then(function (b) { return parts(new TextDecoder('latin1').decode(b)); }).then(function (l) { return all(l.map(function (p) { return { name: p.name, blob: new Blob([p.data], { type: p.type }) }; }), say, true); });
   }
@@ -127,6 +154,27 @@
     });
   }
   function all(list, say, mail) { return list.reduce(function (P, f) { return P.then(function (o) { return get(f.blob, f.name, say, mail).then(function (r) { return o.concat(r); }); }); }, Promise.resolve([])); }
+  /* what one picture can be taken from: every page of a PDF as it looks, and the photographs in it. For anything else, its
+     pictures. Each has a small copy to show and get() for the real one */
+  function sheets(blob, name, say) {
+    say = say || function () {}; var pics = function (l) { return l.map(function (x) { return { name: x.name, thumb: x.file, get: function () { return Promise.resolve(new File([x.file], x.name + (/png/.test(x.file.type) ? '.png' : '.jpg'), { type: x.file.type || 'image/jpeg' })); } }; }); };
+    if (kind(name, blob.type) !== 'pdf') return get(blob, name, say).then(function (l) { return { items: pics(l), close: function () {} }; });
+    return Promise.all([pdfLib(), blob.arrayBuffer()]).then(function (r) { return r[0].getDocument({ data: new Uint8Array(r[1]), isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 }).promise; }).then(function (doc) {
+      function draw(no, max, type) {
+        return doc.getPage(no).then(function (page) {
+          var v = page.getViewport({ scale: 1 }), k = max / Math.max(v.width, v.height), w = page.getViewport({ scale: k }), c = document.createElement('canvas'); c.width = Math.round(w.width); c.height = Math.round(w.height);
+          var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+          return page.render({ canvasContext: x, viewport: w }).promise.then(function () { page.cleanup(); return new Promise(function (ok) { c.toBlob(ok, type, 0.85); }); });
+        });
+      }
+      var out = [], n = 0, short = name.replace(/\.pdf$/i, ''), last = Math.min(doc.numPages, 80);
+      function next() {
+        if (n >= last) return Promise.resolve(); var no = ++n; say(name + ', page ' + no + ' of ' + last);
+        return draw(no, 360, 'image/jpeg').then(function (b) { out.push({ name: short + ', page ' + no, page: true, thumb: b, get: function () { return draw(no, 2600, 'image/png').then(function (p) { return new File([p], short + ', page ' + no + '.png', { type: 'image/png' }); }); } }); }).then(next);
+      }
+      return next().then(function () { return last > 40 ? [] : fromPdf(blob, name, say); }).then(function (l) { return { items: last <= 3 ? out.concat(pics(l)) : pics(l).concat(out), close: function () { doc.destroy(); } }; });
+    }, function (e) { throw new Error('“' + name + '” could not be read' + (e && e.name === 'PasswordException' ? ': it has a password' : '')); });
+  }
   function get(blob, name, say, mail) {
     say = say || function () {}; var k = kind(name, blob.type); say(name);
     if (k === 'pdf') return fromPdf(blob, name, say);
@@ -136,5 +184,5 @@
     if (k === 'pic') { var one = [{ file: blob, name: name }]; return mail ? large(one) : Promise.resolve(one); }
     return Promise.reject(new Error('Photographs cannot be taken out of “' + name + '”. Use a PDF, a Word file, an email or pictures.'));
   }
-  global.StrataExtract = { get: get, kind: kind, setBase: function (b) { base = b; } };
+  global.StrataExtract = { mail: mail, get: get, sheets: sheets, kind: kind, setBase: function (b) { base = b; } };
 })(window);

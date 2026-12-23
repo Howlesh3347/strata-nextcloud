@@ -19,7 +19,7 @@ class WordService {
     private const KEEP_VIEWS = 172800;
     private const KEEP_VIEWS_LONG = 3600;
     /** Change this whenever strata-editor-plugin changes: browsers and Cloudflare keep a copy per address. */
-    private const LINK_VERSION = '9.10.0-s1';
+    private const LINK_VERSION = '9.11.0-s6';
 
     public function __construct(
         private IDBConnection $db,
@@ -298,12 +298,17 @@ class WordService {
             Engine::settle($m, $spans, $values, $skip, $log);
         }
         Engine::unmark($m, $now + $spans);
+        Engine::longFields($m);
+        $tpl = Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot));
         if ($groups) {
             Engine::lists($m, $groups['points'] ?? []);
             Engine::bullets($m, $groups['bullets'] ?? []);
             Engine::photoRows($m, $groups['photos'] ?? []);
+            if (is_array($groups['pics'] ?? null)) {
+                $d['pics'] = Engine::textPics($m, $tpl, array_filter($groups['pics'], 'is_array'), $d['pics'] ?? []);
+            }
         }
-        $tpl = Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot));
+        Engine::figureNumbers($m);
         $opts = $job['state']['opt'] ?? $job['fill']['opt'] ?? [];
         Engine::specks($m, $tpl, $now + $spans, is_array($opts) ? array_filter($opts, 'is_string') : [], array_map('strval', $groups['marked'] ?? []), array_map('strval', $groups['picked'] ?? []));
         $page = (string)($this->jobs->jobTemplate($jobId, $slot)['processed']['page'] ?? '');
@@ -336,6 +341,7 @@ class WordService {
             if (!$pid || empty($spec['img']) || !is_string($spec['img'])) {
                 continue;
             }
+            Engine::noToken($m, (string)$pid);
             // the pictures themselves never change under one name: no need to read them all each time
             $quick = str_starts_with($spec['img'], 'data:') ? '' : sha1($spec['img'] . json_encode([$st, $spec]));
             if ($quick !== '' && ($d['figq'][$id] ?? '') === $quick . ($d['figs'][$id] ?? '-') && Engine::hasPicture($m, (string)$pid)) {
@@ -460,6 +466,9 @@ class WordService {
         } else {
             if ($key) {
                 $this->settle($jobId, $slot);
+                if (!$fresh) {
+                    $this->handedOver($jobId, $slot, $key);
+                }
             }
             $key = $this->locked($jobId, function () use ($job, $jobId, $slot, $spans, $values, $groups, $off) {
                 $d = $this->row($jobId, $slot)['data'];
@@ -472,7 +481,7 @@ class WordService {
                 foreach ($spans as $pid => $list) {
                     $all[$pid] = $list;
                 }
-                $view = Engine::view($master, $d['marks'], $all, $off, fn (string $b, float $t) => $this->logo($b, $t));
+                $view = Engine::view($master, $d['marks'], $all, $off, fn (string $b, float $t) => $this->logo($b, $t), (string)($groups['today'][0] ?? ''));
                 $key = substr(preg_replace('/[^A-Za-z0-9]/', '', $jobId) . bin2hex(random_bytes(6)), -40);
                 $this->storage->putWord($jobId, self::f($slot, 'view-' . $key), $view);
                 // a report full of photographs is large: earlier copies go after an hour, except the last three
@@ -581,7 +590,31 @@ class WordService {
         } elseif ($status === 4) {
             $this->bump($jobId, $key);
         }
+        if (in_array($status, [1, 2, 3, 4], true)) {
+            $this->mark($jobId, $key, $status === 1);
+        }
         return true;
+    }
+
+    /** Is this copy open somewhere, or has the editor handed over the last of it? */
+    private function mark(string $jobId, string $key, bool $open): void {
+        $slot = $this->slotOf($jobId, $key);
+        if ($slot !== null) {
+            $this->locked($jobId, function () use ($jobId, $slot, $key, $open) {
+                $d = $this->row($jobId, $slot)['data'];
+                if (isset($d['views'][$key]) && ($d['views'][$key]['open'] ?? null) !== $open) {
+                    $d['views'][$key]['open'] = $open;
+                    $this->save($jobId, $slot, $d);
+                }
+            });
+        }
+    }
+
+    /** A window that was closed a moment ago is still handing over its last words: wait for them, not for long. */
+    private function handedOver(string $jobId, string $slot, string $key): void {
+        for ($i = 0; $i < 90 && !empty($this->row($jobId, $slot)['data']['views'][$key]['open']); $i++) {
+            usleep(200000);
+        }
     }
 
     private function bump(string $jobId, string $key): void {
@@ -691,6 +724,10 @@ class WordService {
             $this->crisp($job, $r['data'], $d);
             Engine::leaveOut($d, $r['data']['marks'], $off);
             Engine::contents($d, array_filter($pages, 'is_int'));
+            Engine::figureNumbers($d);
+            $opts = $job['state']['opt'] ?? $job['fill']['opt'] ?? [];
+            Engine::specks($d, Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot)), array_filter($r['data']['spans'] ?? [], 'is_array'), is_array($opts) ? array_filter($opts, 'is_string') : [], array_map('strval', $groups['marked'] ?? []), array_map('strval', $groups['picked'] ?? []), true);
+            Engine::dates($d, (string)($groups['today'][0] ?? ''));
             $d->sweep();
             return $d->bytes();
         });

@@ -55,21 +55,29 @@
       used[id] = 1; ix[id] = out.length;
       // its look: the kind of line (from the number in front of it) and which characters are bold, italic or underlined
       var full = ps[i].GetText(ON).replace(/[\r\n]+$/, ''), pre = full.length > tx.length ? full.slice(0, full.length - tx.length).trim() : '', st = ps[i].GetStyle(), sn = st ? st.GetName() : '';
-      var kind = /^heading [2-9]$/i.test(sn) ? 'h3' : !pre ? 'u' : /^\d+\.\d+\.\d+\.?$/.test(pre) ? 'n3' : /^\d+\.\d+\.?$/.test(pre) ? 'n' : /^\(\d+\)$/.test(pre) ? 'n2' : /^[\u2022\u00b7\uf0b7\u25cf\u25aa\uf0a7\u2013\uf0d8\uf0fcso\u00a7\u00d8\u00fcq*-]$/.test(pre) ? 'bl' : 'mk:' + pre;
-      var pos = 0, look = '', from = 0, cur = '';
+      var kind = /^heading [2-9]$/i.test(sn) ? 'h3' : !pre && /^caption$/i.test(sn) ? 'cap' : !pre ? 'u' : /^\d+\.\d+\.\d+\.?$/.test(pre) ? 'n3' : /^\d+\.\d+\.?$/.test(pre) ? 'n' : /^\(\d+\)$/.test(pre) ? 'n2' : /^[a-z]\)$/.test(pre) ? 'al' : /^[\u2022\u00b7\uf0b7\u25cf\u25aa\uf0a7\u2013\uf0d8\uf0fcso\u00a7\u00d8\u00fcq*-]$/.test(pre) ? 'bl' : 'mk:' + pre;
+      var pos = 0, look = '', from = 0, cur = '', bits = [], pics = 0;
       var walk = function (box) {
         for (var w = 0; w < box.GetElementsCount(); w++) {
-          var e = box.GetElement(w); if (!e) continue;
-          if (e.GetClassType() === 'run') {
-            var len = e.GetText(o).length; if (!len) continue;
-            var tp = e.GetTextPr(), f = (tp.GetBold() ? 'b' : '') + (tp.GetItalic() ? 'i' : '') + (tp.GetUnderline() ? 'u' : '');
-            if (f !== cur) { if (cur) look += ' ' + from + '-' + pos + cur; cur = f; from = pos; }
-            pos += len;
-          } else if (e.GetElementsCount) walk(e); else if (e.GetText) pos += e.GetText(o).length;
+          var e = box.GetElement(w), ty = e && e.GetClassType ? e.GetClassType() : '';
+          if (ty === 'run') {
+            var t0 = e.GetText(o); if (!t0.length) continue;
+            var tp = e.GetTextPr(); bits.push([t0, (tp.GetBold() ? 'b' : '') + (tp.GetItalic() ? 'i' : '') + (tp.GetUnderline() ? 'u' : '')]);
+          } else if (e && e.GetElementsCount) walk(e); else bits.push([null, '']);
         }
       };
-      walk(ps[i]); if (cur) look += ' ' + from + '-' + pos + cur;
-      out.push([id, tx, kind + look]);
+      walk(ps[i]);
+      // a piece the editor does not hand over (a figure number in Word's short form): what stands between its neighbours
+      bits.forEach(function (b, n) {
+        var len = b[0] === null ? 0 : b[0].length;
+        if (b[0] === null) { for (var q = n + 1; q < bits.length && bits[q][0] === null; q++); var z = q < bits.length ? tx.indexOf(bits[q][0], pos) : tx.length; len = z > pos ? z - pos : 0; }
+        if (!len) return;
+        if (b[1] !== cur) { if (cur) look += ' ' + from + '-' + pos + cur; cur = b[1]; from = pos; }
+        pos += len;
+      });
+      if (cur) look += ' ' + from + '-' + pos + cur;
+      if (!tx.trim() || kind === 'cap' || kind === 'u') try { pics = ps[i].GetAllDrawingObjects ? ps[i].GetAllDrawingObjects().length : 0; } catch (x) {}
+      out.push(pics ? [id, tx, kind + look, pics] : [id, tx, kind + look]);
     }
     var cs = d.GetAllContentControls();
     for (var j = 0; j < cs.length; j++) {
@@ -110,13 +118,24 @@
       return (e.GetInternalId && ctlById[e.GetInternalId()]) || e;
     };
     var leaves = function (box, tag, out) {
+      var top = !out.length, had = false;
       for (var i = 0; i < box.GetElementsCount(); i++) {
-        var e = box.GetElement(i); if (!e) continue;
+        var e = box.GetElement(i);
+        if (!e || !e.GetClassType) { out.push({ r: null, t: '', g: tag, box: box, i: i }); had = true; continue; }
         if (/Form$/.test(e.GetClassType())) e = plain(e);
         var ty = e.GetClassType();
         if (ty === 'run') out.push({ r: e, t: e.GetText(o), g: tag, box: box, i: i });
         else if (ty === 'inlineLvlSdt') leaves(e, tagOf(e) || tag, out);
         else if (e.GetElementsCount) leaves(e, tag, out);
+        else { out.push({ r: null, t: '', g: tag, box: box, i: i }); had = true; }
+      }
+      // pieces the editor does not hand over get the words that stand between their neighbours
+      if (top && had && box.GetClassType && box.GetClassType() === 'paragraph') {
+        var full = box.GetText(o).replace(/[\r\n]+$/, ''), at0 = 0;
+        out.forEach(function (x, n) {
+          if (!x.r) { for (var q = n + 1; q < out.length && (!out[q].r || !out[q].t); q++); var z = q < out.length ? full.indexOf(out[q].t, at0) : full.length; x.t = z > at0 ? full.slice(at0, z) : ''; }
+          at0 += x.t.length;
+        });
       }
       return out;
     };
@@ -131,7 +150,7 @@
       var s = a, e = old.length - b, ins = text.slice(a, text.length - b), pos = 0, put = false;
       for (var i = 0; i < rs.length; i++) {
         var x = rs[i], x0 = pos, x1 = pos + x.t.length; pos = x1;
-        if (x1 < s || x0 > e || (x1 === x0)) continue;
+        if (x1 < s || x0 > e || (x1 === x0) || !x.r) continue;
         var here = !put && (e > s ? x1 > s : x1 >= s);
         var cut = x.t.slice(0, Math.max(0, s - x0)) + (here ? ins : '') + x.t.slice(Math.max(0, Math.min(e, x1) - x0));
         if (here) put = true;
@@ -141,15 +160,17 @@
           x.t = cut;
         }
       }
-      if (!put && ins) { fill(rs[rs.length - 1].r, ins); rs[rs.length - 1].t += ins; }
+      if (!put && ins) { for (var z = rs.length - 1; z > 0 && !rs[z].r; z--); if (rs[z].r) { fill(rs[z].r, ins); rs[z].t += ins; } }
       return true;
     };
-    var build = function (p, segs, look) {
+    /* own: a new line, which looks as it does on the page and not like the line it was copied from */
+    var build = function (p, segs, look, own) {
       segs.forEach(function (s) {
         if (!s[1]) return;
         var r = Api.CreateRun(); if (look) r.SetTextPr(look);
         fill(r, s[1]);
-        var f = s[3] || ''; if (f.indexOf('b') >= 0) r.SetBold(true); if (f.indexOf('i') >= 0) r.SetItalic(true); if (f.indexOf('u') >= 0) r.SetUnderline(true);
+        var f = s[3] || ''; if (own && look) { if (look.GetBold()) r.SetBold(false); if (look.GetItalic()) r.SetItalic(false); if (look.GetUnderline()) r.SetUnderline(false); }
+        if (f.indexOf('b') >= 0) r.SetBold(true); if (f.indexOf('i') >= 0) r.SetItalic(true); if (f.indexOf('u') >= 0) r.SetUnderline(true); if (f.indexOf('r') >= 0 && !s[0]) r.SetColor(255, 0, 0, false); if (f.indexOf('h') >= 0) r.SetHighlight('yellow');
         if (s[0]) {
           paint(r, s[2]);
           var c = Api.CreateInlineLvlSdt(); c.SetTag(s[0]); c.SetAlias('strata'); c.AddElement(r, 0); p.AddElement(c);
@@ -158,7 +179,7 @@
     };
     var lookOf = function (p) {
       var l = leaves(p, '', []), x = null;
-      for (var i = 0; i < l.length && !x; i++) if (!l[i].g && l[i].t) x = l[i].r;
+      for (var i = 0; i < l.length && !x; i++) if (!l[i].g && l[i].t && l[i].r) x = l[i].r;
       return x ? x.GetTextPr() : (p.GetParagraphMarkTextPr ? p.GetParagraphMarkTextPr() : null);
     };
     var setPara = function (p, segs, field) {
@@ -167,14 +188,34 @@
       groups = groups.filter(function (g) { return g.g || g.rs.some(function (x) { return x.t; }); });
       var want = segs.filter(function (s) { return s[0] || s[1]; });
       if (groups.length && groups.length === want.length && groups.every(function (g, i) { return g.g === want[i][0]; })) {
-        groups.forEach(function (g, i) { edit(g.rs, want[i][1]); if (g.g) g.rs.forEach(function (x) { paint(x.r, want[i][2]); }); });
+        groups.forEach(function (g, i) { edit(g.rs, want[i][1]); if (g.g) g.rs.forEach(function (x) { if (x.r) paint(x.r, want[i][2]); }); });
         return;
       }
       // a line with a number that Word counts itself is only reworded: written anew, the number would stand there twice
-      if (field && l.length) { edit(l, want.map(function (s) { return s[1]; }).join('')); return; }
+      if ((field || l.some(function (x) { return !x.r && x.t; })) && l.length) { edit(l, want.map(function (s) { return s[1]; }).join('')); return; }
       var marks = {}; groups.forEach(function (g) { if (g.g) marks[g.g] = 1; });
       if (l.length && !want.some(function (s) { return s[0]; }) && !Object.keys(marks).length) { edit(l, want.map(function (s) { return s[1]; }).join('')); return; }
       var look = lookOf(p); p.RemoveAllElements(); build(p, want, look);
+    };
+    /* a list that starts again from the first number, looking like the one it was copied from */
+    var again = function (p, kind) {
+      try {
+        var l = p.GetIndLeft(), f = p.GetIndFirstLine(), lv = d.CreateNumbering('numbered').GetLevel(0);
+        lv.SetCustomType(kind === 'al' ? 'lowerLetter' : 'decimal', kind === 'al' ? '%1)' : '(%1)', 'left'); p.SetNumbering(lv); if (l !== undefined) p.SetIndLeft(l); if (f !== undefined) p.SetIndFirstLine(f);
+      } catch (e) { log.push('list ' + e.message); }
+    };
+    /* turn a line into this kind: numbered, dot point, a) b) c), quote, caption or plain. like: a line that is one already */
+    var makeKind = function (p, kind, like, body) {
+      var plain1 = function () { p.SetStyle(d.GetDefaultStyle('paragraph')); p.SetNumbering(null); p.SetIndLeft(0); p.SetIndFirstLine(0); if (body) { p.SetJc('both'); p.SetSpacingBefore(body.GetSpacingBefore() || 0); p.SetSpacingAfter(body.GetSpacingAfter() || 0); } };
+      if (like) {
+        p.SetStyle(like.GetStyle() || d.GetDefaultStyle('paragraph')); p.SetNumbering(like.GetNumbering() || null);
+        p.SetIndLeft(like.GetIndLeft() || 0); p.SetIndFirstLine(like.GetIndFirstLine() || 0);
+      } else if (kind === 'bl') { p.SetNumbering(d.CreateNumbering('bullet').GetLevel(0)); p.SetIndLeft(1571); p.SetIndFirstLine(-360); }
+      else if (kind === 'al') { var lv = d.CreateNumbering('numbered').GetLevel(0); lv.SetCustomType('lowerLetter', '%1)', 'left'); p.SetNumbering(lv); p.SetIndLeft(1571); p.SetIndFirstLine(-360); }
+      else if (kind === 'cap') { plain1(); var cs = d.GetStyle('Caption') || d.GetStyle('caption'); if (cs) p.SetStyle(cs); p.SetJc('center'); }
+      else if (kind === 'sb') { plain1(); p.SetIndLeft(851); p.SetIndFirstLine(0); p.SetJc('left'); p.SetKeepNext(true); }
+      else if (kind === 'q') { plain1(); p.SetIndLeft(851); p.SetIndFirstLine(0); p.SetJc('both'); }
+      else plain1();
     };
     var clone = function (like, id) { var n = like.Copy(); n.RemoveAllElements(); n.SetParaId(parseInt(id, 16)); at[id] = n; return n; };
     /* lines taken out of a table: whole rows and whole tables go, not just their words */
@@ -185,25 +226,19 @@
         var p = at[x.pid];
         if (p && x.was !== undefined && p.GetText(o).replace(/[\r\n]+$/, '') !== x.was) { log.push('moved ' + x.pid); return; }
         if (x.op === 'set' && p) setPara(p, x.segs, x.field);
+        else if (x.op === 'title' && p) { var tl = leaves(p, '', []), tt = tl.map(function (q) { return q.t; }).join(''); if (tt.indexOf(x.from) >= 0) edit(tl, tt.replace(x.from, function () { return x.to; })); }
         else if (x.op === 'look' && p) {
-          if (x.kind) {
-            var lk2 = x.like && at[x.like];
-            if (lk2) {
-              p.SetStyle(lk2.GetStyle() || d.GetDefaultStyle('paragraph')); p.SetNumbering(lk2.GetNumbering() || null);
-              p.SetIndLeft(lk2.GetIndLeft() || 0); p.SetIndFirstLine(lk2.GetIndFirstLine() || 0);
-            } else if (x.kind === 'bl') { p.SetNumbering(d.CreateNumbering('bullet').GetLevel(0)); p.SetIndLeft(1571); p.SetIndFirstLine(-360); }
-            else { p.SetStyle(d.GetDefaultStyle('paragraph')); p.SetNumbering(null); p.SetIndLeft(0); p.SetIndFirstLine(0); }
-          }
-          var size = 0; leaves(p, '', []).forEach(function (q) { var z = q.r.GetTextPr().GetFontSize(); if (!size && z) size = z; });
+          if (x.kind) makeKind(p, x.kind, x.like && at[x.like], x.body && at[x.body]); if (x.restart) again(p, x.restart);
+          var size = 0; leaves(p, '', []).forEach(function (q) { var z = q.r && q.r.GetTextPr().GetFontSize(); if (!size && z) size = z; });
           if (!size) { var sty = p.GetStyle(); while (sty && !size) { size = sty.GetTextPr().GetFontSize() || 0; sty = sty.GetBasedOn && sty.GetBasedOn(); } }
           size = size || x.size || 22;
           (x.marks || []).forEach(function (m) {
             var at0 = 0;
             leaves(p, '', []).forEach(function (q) {
               var a0 = Math.max(0, m[0] - at0), b0 = Math.min(q.t.length, m[1] - at0); at0 += q.t.length;
-              if (a0 >= b0) return;
+              if (a0 >= b0 || !q.r) return;
               var g = a0 === 0 && b0 === q.t.length ? q.r : q.r.GetRange(a0, b0), s = m[2]; if (!g) return;
-              if (s.b !== undefined) g.SetBold(!!s.b); if (s.i !== undefined) g.SetItalic(!!s.i); if (s.u !== undefined) g.SetUnderline(!!s.u);
+              if (s.b !== undefined) g.SetBold(!!s.b); if (s.i !== undefined) g.SetItalic(!!s.i); if (s.u !== undefined) g.SetUnderline(!!s.u); if (s.r !== undefined && (s.r || !q.g)) g.SetColor(s.r ? 255 : 0, 0, 0, !s.r);
               if (s.h !== undefined) g.SetHighlight(s.h ? 'yellow' : 'none'); if (s.s !== undefined) g.SetFontSize(Math.max(8, size + 2 * s.s));
             });
           });
@@ -219,16 +254,16 @@
             // someone may be typing in this one right now: leave its words alone
             var par = c.GetParentParagraph(), mine = par && hid && hex(par.GetParaId()) === hid;
             if (x.from === undefined || !mine || now.replace(/\s+/g, ' ').trim() === x.from) edit(l, x.text);
-            l.forEach(function (q) { paint(q.r, x.col); });
+            l.forEach(function (q) { if (q.r) paint(q.r, x.col); });
           });
         } else if (x.op === 'ins') {
           if (at[x.pid]) return;
           var ref = at[x.after] || at[x.before], like = at[x.like] || ref; if (!ref) { log.push('no place for ' + x.pid); return; }
-          var look = lookOf(like), n = clone(like, x.pid); build(n, x.segs, look);
+          var look = lookOf(like), n = clone(like, x.pid); build(n, x.segs, look, x.own);
           ref.InsertParagraph(n, at[x.after] ? 'after' : 'before', false);
           // the inserted copy can be a new object: find it again and keep its identity
           var nb = at[x.after] ? ref.GetNext() : ref.GetPrevious();
-          if (nb && nb.GetClassType && nb.GetClassType() === 'paragraph') { nb.SetParaId(parseInt(x.pid, 16)); at[x.pid] = nb; }
+          if (nb && nb.GetClassType && nb.GetClassType() === 'paragraph') { nb.SetParaId(parseInt(x.pid, 16)); at[x.pid] = nb; if (x.kind) makeKind(nb, x.kind, null, at[x.body]); if (x.restart) again(nb, x.restart); }
         } else if (x.op === 'del' && p) {
           var tcell = p.GetParentTableCell(), tab = tcell && p.GetParentTable();
           if (tab) {
@@ -241,8 +276,8 @@
         }
         else if (x.op === 'row') {
           var q = at[x.near], cell = q && q.GetParentTableCell(); if (!cell) { log.push('no row'); return; }
-          var tb = q.GetParentTable(), row = tb.AddRow(cell, false);
-          var nr = cell.GetParentRow().GetNext(), src = cell.GetParentRow();
+          var tb = q.GetParentTable(), row = tb.AddRow(cell, !!x.before);
+          var nr = x.before ? cell.GetParentRow().GetPrevious() : cell.GetParentRow().GetNext(), src = cell.GetParentRow();
           x.cells.forEach(function (c, i) {
             var to = nr.GetCell(i), from = src.GetCell(i); if (!to) return;
             var a = to.GetContent().GetElement(0), b = from.GetContent().GetElement(0);

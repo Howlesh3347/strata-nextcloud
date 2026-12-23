@@ -215,7 +215,7 @@ class McpController extends Controller {
         }
         return $this->withCors(new JSONResponse([
             'server' => 'strata-mcp',
-            'version' => '9.10.0',
+            'version' => '9.11.0',
             'transport' => 'streamable-http',
             'instructions' => $this->briefingText(),
             'tools' => array_map(static fn ($t) => $t['name'], $this->toolDefinitions()),
@@ -265,7 +265,7 @@ class McpController extends Controller {
             return $this->rpcResult($id, [
                 'protocolVersion' => $clientVer,
                 'capabilities' => ['tools' => ['listChanged' => false]],
-                'serverInfo' => ['name' => 'strata', 'version' => '9.10.0'],
+                'serverInfo' => ['name' => 'strata', 'version' => '9.11.0'],
                 'instructions' => $this->briefingText(),
             ]);
         }

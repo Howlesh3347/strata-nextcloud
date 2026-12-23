@@ -340,15 +340,20 @@
 #page .ed p { margin: 0 0 15px; text-align: justify; color: var(--ink); }
 #page .ed p.u { text-align: justify; }
 #page .ed p.i { padding-left: 3.87em; }
-#page .ed p.n { position: relative; padding-left: 3.87em; counter-increment: para; counter-reset: sub sub3; }
+#page .ed p.n { position: relative; padding-left: 3.87em; counter-increment: para; counter-reset: sub sub3 alp; }
 #page .ed p.n::before { content: counter(sec) "." counter(para) "."; position: absolute; left: 1.29em; top: 0; }
-#page .ed p.n3 { position: relative; padding-left: 7.1em; counter-increment: sub3; counter-reset: sub; }
+#page .ed p.n3 { position: relative; padding-left: 7.1em; counter-increment: sub3; counter-reset: sub alp; }
 #page .ed p.n3::before { content: counter(sec) "." counter(para) "." counter(sub3) "."; position: absolute; left: 3.87em; }
-#page .ed p.n2 { position: relative; padding-left: 5.155em; counter-increment: sub; }
+#page .ed p.n2 { position: relative; padding-left: 5.155em; counter-increment: sub; counter-reset: alp; }
 #page .ed p.n2::before { content: "(" counter(sub) ")"; position: absolute; left: 2.577em; }
 #page .ed p.li { padding-left: 3.87em; }
 #page .ed p.bl { position: relative; padding-left: 86px; }
 #page .ed p.bl::before { content: "\2022"; position: absolute; left: 66px; }
+#page .ed p.al { position: relative; padding-left: 86px; counter-increment: alp; }
+#page .ed p.al::before { content: counter(alp, lower-alpha) ")"; position: absolute; left: 62px; }
+#page .ed p.u, #page .ed p.sb, #page .ed p.q, #page .ed p.bl, #page .ed p.c, #page .ed h3 { counter-reset: alp; }
+#page .ed p.q { margin-left: 3.87em; padding-left: 0; }
+#page .ed p.sb { padding-left: 3.87em; text-align: left; }
 #page .ed p.c { text-align: center; }
 #page .ed p.app { font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
 #page .ed h3 { font-size: 18px; font-weight: 700; margin: 22px 0 12px; text-align: left; color: var(--ink-hi); }
@@ -839,3 +844,26 @@ html.ob-open { overflow: hidden; }
 #st-obs:focus { outline: none !important; }
 #st-obs .og-none { grid-column: 1 / -1; margin: 9vh 0 0; text-align: center; color: var(--mut); line-height: 3; }
 #st-obs .og-grid:has(.og-none) { grid-auto-rows: auto; }
+
+/* 9.11 */
+#page .ed p.cap { text-align: center; font-style: italic; }
+#page .ed .wpic { display: inline-block; padding: 14px 18px; border: 1px solid var(--uil); border-radius: 4px; background: var(--ui); color: var(--mut); font: 400 12.5px/1.3 system-ui, sans-serif; font-style: normal; user-select: none; }
+#page .ed p.intext .wimg.has { width: 68%; }
+#page .ed p.c > .wimg:not(.has) { margin: 6px 0; }
+#page .fig .stage.dropon, #page .wimg.dropon, #page .ed p.dropon { outline: 2px dashed var(--gold); outline-offset: 3px; }
+.strata-shell .st-fmtbar button.on { background: var(--ui) !important; border-color: var(--gold) !important; color: var(--gold) !important; }
+.strata-shell .st-fmtbar button em { color: inherit !important; opacity: 1; font-family: Georgia, "Times New Roman", serif; font-size: 14px; font-weight: 700; }
+.strata-shell .st-fmtbar .fb-red { color: #ff5a4f; font-weight: 700; }
+.jobs-find { max-width: 260px; margin-left: auto; margin-right: 10px; }
+#st-pick .pk-body { overflow: auto; min-height: 120px; }
+#st-pick .pk-body .pk-grid { overflow: visible; }
+#st-pick .pk-dl { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+#st-pick .pk-ex .pk-it img { height: 128px; background: #fff; }
+#st-pick .pk-foot { align-items: center; }
+.st-mail { background: #fff; color: #1f1e1d; border-radius: 8px; padding: 18px 22px; font: 14.5px/1.5 Calibri, "Segoe UI", Arial, sans-serif; overflow-wrap: anywhere; }
+.st-mail-h { border-bottom: 1px solid #d8d5cc; padding-bottom: 10px; margin-bottom: 14px; font-size: 13.5px; }
+.st-mail-h b { display: inline-block; min-width: 66px; color: #6b675c; font-weight: 600; }
+.st-mail-b p { margin: 0 0 10px; } .st-mail-b ul, .st-mail-b ol { margin: 0 0 10px 22px; list-style: revert; } .st-mail-b table { border-collapse: collapse; } .st-mail-b td, .st-mail-b th { white-space: normal; padding: 3px 8px 3px 0; vertical-align: top; }
+.st-cmenu { z-index: 175; }
+#st-obs .oc-t.post::after { content: ''; position: absolute; right: -7px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: #f0b429; }
+#st-obs .ov-frame { position: absolute; top: 0; bottom: 0; box-shadow: 0 0 0 9999px rgba(8, 9, 11, .82); pointer-events: none; }

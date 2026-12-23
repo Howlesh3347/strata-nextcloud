@@ -4,7 +4,7 @@
 (function (global) {
   'use strict';
   /* the photo box of the template: 17.38 cm wide and 9.98 cm high. A photograph always fills the height */
-  var BOX = 6257290 / 3594450, HIGH = 3594450, FULL = 2600, LIGHT = 1100, LINE = 4870, PLACE = 'xxxxxxxxxxxx.';
+  var BOX = 6257290 / 3594450, HIGH = 3594450, FULL = 2600, LIGHT = 1100, LINE = 4920, PLACE = 'xxxxxxxxxxxx.';
 
   global.StrataObs = function (A, H) {
     var $ = A.$, $$ = A.$$, page = A.page, esc = A.esc, X = global.StrataExtract;
@@ -15,7 +15,25 @@
     function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
     function dot(s) { s = clean(s); return !s || /[.!?]$/.test(s) ? s : s + '.'; }
     function model() { var s = A.job().state, m = s.pho; if (!m || Array.isArray(m) || !m.list) m = { docs: [], ph: [], list: [], view: {}, on: '' }; if (!m.view || Array.isArray(m.view)) m.view = {}; return m; }
-    function keep(now) { if (!A.job() || A.job().id !== jobId || !M) return; A.job().state.pho = M; clearTimeout(saveT); saveT = setTimeout(function () { if (A.job() && A.job().id === jobId) A.save(); }, now ? 0 : 900); }
+    /* Ctrl+Z in the window: the observations, their photographs, captions, zoom and marks, step by step */
+    var past = [], ahead = [], lastS = '', lastT = 0, lastF = null, lastPh = null;
+    var lastB = '', lastW = false; function bare() { return JSON.stringify([M.list, M.view], function (k, v) { return k === 'crop' ? 0 : v; }); }
+    function shot() { return JSON.stringify([M.list, M.view]); }
+    function step0() { past = []; ahead = []; lastS = shot(); lastB = bare(); lastPh = M.ph.slice(); lastT = 0; lastF = null; }
+    function log() {
+      if (!win || closing) return; var s = shot(), f = document.activeElement, typing = f && /^(INPUT|TEXTAREA)$/.test(f.tagName); if (s === lastS && M.ph.length === lastPh.length) return;
+      // letters typed after each other are one step, and so is one turn of the wheel
+      var b = bare(), only1 = !typing && b === lastB, wheel = only1 && lastW && Date.now() - lastT < 500; lastB = b; lastW = only1;
+      if (!wheel && !(typing && f === lastF && Date.now() - lastT < 1200)) { past.push([lastS, lastPh]); if (past.length > 80) past.shift(); }
+      ahead = []; lastS = s; lastPh = M.ph.slice(); lastT = Date.now(); lastF = typing ? f : null;
+    }
+    function undo(redo) {
+      log(); var from = redo ? ahead : past, to = redo ? past : ahead; if (!from.length) { note(redo ? 'Nothing to redo' : 'Nothing to undo'); return; }
+      var f = document.activeElement, sl = f && f.classList.contains('oc-cap') && f.closest('[data-s]'); to.push([lastS, lastPh]); var s = from.pop(), v = JSON.parse(s[0]);
+      M.list = v[0]; M.view = v[1]; s[1].forEach(function (p) { if (M.ph.indexOf(p) < 0) M.ph.push(p); }); M.ph.sort(function (a, b) { return s[1].indexOf(a) - s[1].indexOf(b); }); lastS = s[0]; lastPh = M.ph.slice(); lastF = null;
+      if (!slot(M.on)) M.on = ''; active(); var k = V && V.k; draw1(); if (V && rec(V.ph)) show(V.ph, k && flat().some(function (q) { return q.x.k === k; }) ? k : ''); if (sl && slot(sl.dataset.s)) drawSlots(sl.dataset.s); $$('.ob-undo', win).forEach(function (o) { o.remove(); }); keep();
+    }
+    function keep(now) { if (!A.job() || A.job().id !== jobId || !M) return; log(); A.job().state.pho = M; clearTimeout(saveT); saveT = setTimeout(function () { if (A.job() && A.job().id === jobId) A.save(); }, now ? 0 : 900); }
     function rec(pid) { return M.ph.filter(function (x) { return x.id === pid; })[0]; }
     function slot(sid) { return M.list.filter(function (x) { return x.id === sid; })[0]; }
     function points() { return M.list.filter(function (x) { return x.p; }); }
@@ -25,24 +43,33 @@
 
     // ---- two lines at most, measured in the report's own letters ----
     var ruler = document.createElement('canvas').getContext('2d');
-    function lines(t) {
+    function lines(t, no) {
       ruler.font = '400 110px "Segoe UI", Selawik, "Open Sans", Arial, sans-serif'; var sp = ruler.measureText(' ').width, w = 0, n = 1;
-      ('Photograph 88: ' + clean(t)).split(' ').forEach(function (x) { var l = ruler.measureText(x).width; if (w && w + sp + l > LINE) { n++; w = l; } else w += (w ? sp : 0) + l; });
+      ('Photograph ' + (no > 99 ? 888 : no > 9 || !no ? 88 : 8) + ': ' + dot(t)).split(' ').forEach(function (x) { var l = ruler.measureText(x).width; if (w && w + sp + l > LINE) { n++; w = l; } else w += (w ? sp : 0) + l; });
       return { n: n, left: Math.max(0, Math.floor(((2 - n) * LINE + LINE - w) / ruler.measureText('n').width) - 1) };
     }
-    /* typing stops at the end of the second line; a longer text that is pasted is cut at a word */
-    function hold(ta, set, say) {
-      var ok = ta.value;
-      function show() { if (ta.classList.contains('oc-cap')) setTimeout(function () { ta.style.height = 'auto'; ta.style.height = Math.max(60, ta.scrollHeight + 2) + 'px'; }, 0); var l = lines(ta.value); say.textContent = !clean(ta.value) ? '' : l.n > 2 ? 'Longer than two lines. Shorten it, or the next photograph moves to another page.' : l.n === 2 && l.left < 25 ? (l.left > 2 ? 'About ' + l.left + ' letters left' : 'Two lines are full') : ''; say.classList.toggle('bad', l.n > 2); }
+    /* Typing stops at the end of the second line. A longer text that is pasted is cut at a word: the pasted words, never
+       the ones that were there. no: the highest photograph number this caption stands behind */
+    function hold(ta, set, say, no) {
+      var ok = ta.value, full = false, half = false, num = no || function () { return 0; };
+      function fits(v) { return lines(v, num()).n <= 2; }
+      function show() { if (ta.classList.contains('oc-cap')) setTimeout(function () { ta.style.height = 'auto'; ta.style.height = Math.max(60, ta.scrollHeight + 2) + 'px'; }, 0); var l = lines(ta.value, num()); say.textContent = !clean(ta.value) ? '' : l.n > 2 ? 'Longer than two lines. Shorten it, or the next photograph moves to another page.' : l.n === 2 && l.left < 25 ? (l.left > 2 ? 'About ' + l.left + ' letters left' : 'Two lines are full') : ''; say.classList.toggle('bad', l.n > 2); }
       ta.addEventListener('input', function (e) {
-        var v = ta.value.replace(/[\r\n]+/g, ' ');
-        if (lines(v).n > 2 && lines(ok).n <= 2) {
-          if (/Paste|Drop/.test(e.inputType || '')) { var w = v.split(' '); while (w.length > 1 && lines(w.join(' ')).n > 2) w.pop(); v = w.join(' '); note('Cut to two lines'); }
-          else { var at = Math.max(0, ta.selectionStart - (v.length - ok.length)); ta.value = ok; ta.selectionStart = ta.selectionEnd = at; show(); say.textContent = 'Two lines is the most that fits'; say.classList.add('bad'); return; }
+        var v = ta.value.replace(/[\r\n]+/g, ' '), at = ta.selectionStart, more = v.length > ok.length;
+        if (more && fits(ok) && (full || !fits(v))) {
+          if (/Paste|Drop/.test(e.inputType || '')) {
+            // what stands behind the cursor was there before; the words in front of it that are new are the pasted ones
+            var end = v.slice(at), a = 0; while (a < ok.length - end.length && ok[a] === v[a]) a++;
+            var w = v.slice(a, at).split(' '); while (w.length && !fits(v.slice(0, a) + w.join(' ') + end)) w.pop();
+            v = v.slice(0, a) + w.join(' ') + end; at = v.length - end.length; note('Cut to two lines');
+          } else { at = Math.max(0, at - (v.length - ok.length)); ta.value = ok; ta.selectionStart = ta.selectionEnd = at; half = half || (!full && at === ok.length && /\S/.test(e.data || '') && /\S$/.test(ok)); full = true; show(); say.textContent = 'Two lines is the most that fits'; say.classList.add('bad'); return; }
         }
-        if (v !== ta.value) { var p = ta.selectionStart; ta.value = v; ta.selectionStart = ta.selectionEnd = Math.min(p, v.length); }
+        if (v !== ta.value) { ta.value = v; ta.selectionStart = ta.selectionEnd = Math.min(at, v.length); }
+        if (!more) full = half = false;
         ok = v; set(v); show(); keep();
       });
+      // a word that was stopped halfway goes when the caption is left
+      ta.addEventListener('blur', function () { if (!half) return; half = full = false; ok = ta.value = ta.value.replace(/[\s,;]*\S+$/, ''); set(ok); show(); keep(); });
       show();
     }
 
@@ -161,13 +188,14 @@
     // ---- the large picture ----
     var stage = null, img = null, svg = null, S = { z: 1, x: 0, y: 0 };
     function marksNow() { return V.m; }
-    function geo() { var r = stage.getBoundingClientRect(), p = rec(V.ph), s0 = r.height / p.h; return { w: r.width, h: r.height, p: p, s: s0 * S.z, r: r }; }
-    function pin() { var g = geo(), W = g.p.w * g.s, Hh = g.p.h * g.s; S.y = Math.min(0, Math.max(g.h - Hh, S.y)); S.x = W <= g.w + 0.5 ? (g.w - W) / 2 : Math.min(0, Math.max(g.w - W, S.x)); }
-    function cropNow() { var g = geo(), W = g.p.w * g.s, Hh = g.p.h * g.s, f = function (v) { return Math.round(Math.max(0, Math.min(1, v)) * 1e5) / 1e5; }; return [f(-S.x / W), f(-S.y / Hh), f((g.w - S.x) / W), f((g.h - S.y) / Hh)]; }
-    function fromCrop(c) { var p = rec(V.ph), r = stage.getBoundingClientRect(); S.z = Math.max(1, Math.min(8, 1 / (c[3] - c[1]))); var s = r.height / p.h * S.z; S.x = -c[0] * p.w * s; S.y = -c[1] * p.h * s; pin(); }
+    function geo() { var r = stage.getBoundingClientRect(), p = rec(V.ph), s0 = r.height / p.h; var fw = Math.min(r.width, r.height * p.w / p.h); return { w: r.width, h: r.height, p: p, s: s0 * S.z, r: r, fw: fw, ox: (r.width - fw) / 2 }; }
+    function pin() { var g = geo(), W = g.p.w * g.s, Hh = g.p.h * g.s; S.y = Math.min(0, Math.max(g.h - Hh, S.y)); S.x = Math.min(g.ox, Math.max(g.ox + g.fw - W, S.x)); }
+    function cropNow() { var g = geo(), W = g.p.w * g.s, Hh = g.p.h * g.s, f = function (v) { return Math.round(Math.max(0, Math.min(1, v)) * 1e5) / 1e5; }; return [f((g.ox - S.x) / W), f(-S.y / Hh), f((g.ox + g.fw - S.x) / W), f((g.h - S.y) / Hh)]; }
+    function fromCrop(c) { var p = rec(V.ph), r = stage.getBoundingClientRect(); S.z = Math.max(1, Math.min(8, 1 / (c[3] - c[1]))); var s = r.height / p.h * S.z; S.x = r.width / 2 - (c[0] + c[2]) / 2 * p.w * s; S.y = -c[1] * p.h * s; pin(); }
     function lay() {
       if (!V || !rec(V.ph)) return; pin(); var g = geo();
       [img, svg].forEach(function (n) { n.style.width = g.p.w * g.s + 'px'; n.style.height = g.p.h * g.s + 'px'; n.style.left = S.x + 'px'; n.style.top = S.y + 'px'; });
+      var fr = $('.ov-frame', stage); fr.style.left = g.ox + 'px'; fr.style.width = g.fw + 'px'; fr.hidden = g.ox < 1;
       svg.setAttribute('viewBox', '0 0 ' + g.p.w + ' ' + g.p.h); svg.textContent = ''; var k = g.p.h / S.z / HIGH;
       marksNow().forEach(function (m, i) { var n = A.drawMark(m, g.p.w / S.z * 0.8, k); n.setAttribute('class', 'gd' + (i === V.sel ? ' sel' : '')); n.setAttribute('data-i', i); svg.appendChild(n); });
       $('.ov-z', win).value = Math.round(Math.log(S.z) / Math.log(8) * 100); $('.ov-rm', win).hidden = V.sel < 0;
@@ -289,7 +317,7 @@
         var up = btn('oc-b', '↑', 'Move up'), dn = btn('oc-b', '↓', 'Move down'), rm = btn('oc-b', '✕', s.p ? 'Take this observation out' : 'Take this heading out');
         up.disabled = !i; dn.disabled = i === M.list.length - 1; tools.append(up, dn, rm);
         up.addEventListener('click', function () { move(i, -1); }); dn.addEventListener('click', function () { move(i, 1); });
-        rm.addEventListener('click', function () { var was = M.list.slice(); M.list.splice(i, 1); keep(); draw1(); if (s.p && (s.p.length || clean(s.c))) back(was, s.p.length ? 'Observation taken out. Its photographs are still in the gallery.' : 'Observation taken out'); });
+        rm.addEventListener('click', function () { var was = M.list.slice(); M.list.splice(i, 1); keep(); draw1(); if (s.p ? s.p.length || clean(s.c) : clean(s.h)) back(was, !s.p ? 'Heading taken out' : s.p.length ? 'Observation taken out. Its photographs are still in the gallery.' : 'Observation taken out'); });
         if (!s.p) {
           c.className = 'oc-head'; var h = document.createElement('input'); h.value = s.h; h.setAttribute('list', 'ob-areas'); h.placeholder = 'Heading, such as External'; h.setAttribute('aria-label', 'Heading'); h.addEventListener('input', function () { s.h = h.value; keep(); });
           h.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); var x = M.list[i + 1]; if (x && x.p) { M.on = x.id; drawSlots(x.id); } else after(i); } });
@@ -310,12 +338,12 @@
         });
         c.appendChild(tl);
         var ta = document.createElement('textarea'), say = document.createElement('p'); ta.rows = 2; ta.className = 'oc-cap'; ta.value = s.c; ta.spellcheck = true; ta.placeholder = s.p.length > 1 ? 'Caption for these ' + s.p.length + ' photographs' : 'Caption'; ta.setAttribute('aria-label', 'Caption of observation ' + no); say.className = 'oc-say'; say.setAttribute('aria-live', 'polite');
-        hold(ta, function (v) { s.c = v; }, say); ta.addEventListener('focus', function () { on(s); }); ta.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); after(i); } });
+        hold(ta, function (v) { s.c = v; }, say, function () { var k = numbers().k; return Math.max.apply(0, [0].concat(s.p.map(function (x) { return k[x.k] || 0; }))) || flat().length + 1; }); ta.addEventListener('focus', function () { on(s); }); ta.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); after(i); } });
         c.append(ta, say);
         s.p.forEach(function (x) {
           if (x.own == null) return; var r = document.createElement('div'); r.className = 'oc-ownrow'; r.innerHTML = '<i class="ob-n">' + n[x.k] + '</i>'; var o = document.createElement('textarea'), q = document.createElement('p'); o.rows = 1; o.value = x.own; o.placeholder = 'Caption for photograph ' + n[x.k] + ' only'; o.setAttribute('aria-label', o.placeholder); q.className = 'oc-say'; q.setAttribute('aria-live', 'polite');
           function grow() { o.style.height = 'auto'; o.style.height = o.scrollHeight + 2 + 'px'; }
-          hold(o, function (v) { x.own = v; x.use = ''; s.ok = false; s.say = ''; grow(); }, q); o.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); after(i); } }); o.addEventListener('focus', function () { on(s); });
+          hold(o, function (v) { x.own = v; x.use = ''; s.ok = false; s.say = ''; grow(); }, q, function () { return numbers().k[x.k]; }); o.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); after(i); } }); o.addEventListener('focus', function () { on(s); });
           var w = document.createElement('div'); w.append(o, q); r.appendChild(w); c.appendChild(r); if (focus === 'own-' + x.k) setTimeout(function () { grow(); o.focus(); }, 0); else setTimeout(grow, 0);
         });
         c.addEventListener('mousedown', function () { on(s); });
@@ -333,22 +361,23 @@
 
     // ---- dragging ----
     function dnd() {
-      var D = null, hot = null; function lit(n, c) { if (hot) hot.classList.remove('hot', 'pre'); hot = n; if (n) n.classList.add(c || 'hot'); }
+      var D = null, hot = null; function late(e, t) { var r = t.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; }
+      function lit(n, c) { if (hot) hot.classList.remove('hot', 'pre', 'post'); hot = n; if (n) n.classList.add(c || 'hot'); }
       win.addEventListener('dragstart', function (e) { var t = e.target.closest && e.target.closest('.oc-t,.og-it'); if (!t) return; D = t.dataset.k ? { k: t.dataset.k } : { ph: t.dataset.p }; e.dataTransfer.setData('text/x-strata-ob', '1'); e.dataTransfer.effectAllowed = 'copyMove'; });
       win.addEventListener('dragend', function () { D = null; lit(null); });
       win.addEventListener('dragover', function (e) {
         var f = Array.from(e.dataTransfer.types).indexOf('Files') >= 0; if (!D && !f) return; e.preventDefault(); e.dataTransfer.dropEffect = D && D.k ? 'move' : 'copy';
-        var t = e.target.closest('.oc-t'), c = e.target.closest('.oc'); lit(t && D ? t : c || (f ? $('.ob-gal', win) : null), t && D ? 'pre' : 'hot');
+        var t = e.target.closest('.oc-t'), c = e.target.closest('.oc'); lit(t && D ? t : c || (f ? $('.ob-gal', win) : null), t && D ? (late(e, t) ? 'post' : 'pre') : 'hot');
         var L = $('.ob-list', win), r = L.getBoundingClientRect(); if (e.clientX < r.right) { if (e.clientY < r.top + 50) L.scrollTop -= 14; else if (e.clientY > r.bottom - 50) L.scrollTop += 14; }
       });
       win.addEventListener('dragleave', function (e) { if (!win.contains(e.relatedTarget)) lit(null); });
       win.addEventListener('drop', function (e) {
         e.preventDefault(); e.stopPropagation(); lit(null); var c = e.target.closest('.oc'), t = e.target.closest('.oc-t'), s = c && slot(c.dataset.s), d = D; D = null;
         if (!d) { var l = files1(e.dataTransfer.files); if (l.length) bring(l, s || null).then(function () { if (win) draw1(); }); return; }
-        if (!s) return; var at = t ? s.p.findIndex(function (x) { return x.k === t.dataset.k; }) : undefined;
+        if (!s) return; var end = t && late(e, t) ? 1 : 0, at = t ? s.p.findIndex(function (x) { return x.k === t.dataset.k; }) + end : undefined;
         if (d.ph) { add(d.ph, s, at); return; }
         if (t && t.dataset.k === d.k) return;
-        var q = flat().filter(function (q) { return q.x.k === d.k; })[0]; if (!q) return; q.s.p.splice(q.s.p.indexOf(q.x), 1); at = t ? s.p.findIndex(function (x) { return x.k === t.dataset.k; }) : s.p.length; s.p.splice(at, 0, q.x); M.on = s.id; keep(); draw1();
+        var q = flat().filter(function (q) { return q.x.k === d.k; })[0]; if (!q) return; q.s.p.splice(q.s.p.indexOf(q.x), 1); at = t ? s.p.findIndex(function (x) { return x.k === t.dataset.k; }) + end : s.p.length; s.p.splice(at, 0, q.x); M.on = s.id; keep(); draw1();
       });
     }
 
@@ -360,12 +389,12 @@
       win = document.createElement('div'); win.id = 'st-obs'; win.setAttribute('role', 'dialog'); win.setAttribute('aria-modal', 'true'); win.setAttribute('aria-label', 'Photographs and observations');
       win.innerHTML = '<header class="ob-top"><h1>Photographs and observations</h1><span class="ob-say" role="status"></span><button type="button" class="ob-btn ob-more">Add photographs</button><button type="button" class="ob-btn pri ob-done">Done</button></header>' +
         '<div class="ob-main"><div class="ob-left"><div class="ob-list"></div><div class="ob-new"><button type="button" class="ob-btn on-o">Add observation</button><button type="button" class="ob-btn on-h">Add heading</button></div><datalist id="ob-areas">' + AREAS.map(function (a) { return '<option value="' + a + '">'; }).join('') + '</datalist></div>' +
-        '<div class="ob-right"><div class="ob-view none"><div class="ov-stage" tabindex="-1"><img alt="" draggable="false"><svg></svg></div><div class="ov-info"><span class="ov-name"></span><span class="ov-from"></span><button type="button" class="ob-btn pri ov-add">Add to observation</button></div>' +
+        '<div class="ob-right"><div class="ob-view none"><div class="ov-stage" tabindex="-1"><img alt="" draggable="false"><svg></svg><i class="ov-frame" hidden></i></div><div class="ov-info"><span class="ov-name"></span><span class="ov-from"></span><button type="button" class="ob-btn pri ov-add">Add to observation</button></div>' +
         '<div class="ov-bar"><label class="ov-zoom">Zoom <input type="range" class="ov-z" min="0" max="100" value="0"></label><button type="button" class="ob-btn ov-fit">Whole photo</button><button type="button" class="ob-btn ov-turn">Turn</button><span class="ov-sep"></span>' +
         '<button type="button" class="ob-btn" data-m="circle">Circle</button><button type="button" class="ob-btn" data-m="arrow">Arrow</button><button type="button" class="ob-btn" data-m="box">Outline</button><button type="button" class="ob-btn" data-m="tag">Label</button><button type="button" class="ob-btn ov-rm" hidden>Remove mark</button><span class="ov-gap"></span><button type="button" class="ob-btn ov-del" title="Take this photograph out of the gallery">Delete</button></div></div>' +
         '<div class="ob-gal"><div class="og-hd"><strong>Gallery</strong><span class="og-cnt"></span><label><input type="checkbox" class="og-only"> Only unused</label></div><div class="og-grid"></div></div></div></div>';
       win.className = A.root.classList.contains('st-light') ? 'st-light' : ''; document.body.appendChild(win); document.documentElement.classList.add('ob-open'); stage = $('.ov-stage', win); img = $('img', stage); svg = $('svg', stage); svg.setAttribute('class', 'lbl'); svg.setAttribute('preserveAspectRatio', 'none');
-      stageEvents(); dnd();
+      stageEvents(); dnd(); step0();
       $('.ob-done', win).addEventListener('click', done); $('.ob-more', win).addEventListener('click', sources);
       $('.on-o', win).addEventListener('click', function () { var i = M.list.indexOf(slot(M.on)), e = M.list.length - 1; after(i >= 0 && clean(slot(M.on).c) && i === e ? i : e); });
       $('.on-h', win).addEventListener('click', function () { var h = { id: id(), h: '' }, l = M.list[M.list.length - 1], x = l && l.p && !l.p.length && !clean(l.c) ? l : { id: id(), c: '', p: [] }; if (x === l) M.list.pop(); M.list.push(h, x); M.on = x.id; keep(); drawSlots(h.id); if (V) label(); });
@@ -388,6 +417,7 @@
       if (!win) return; var t = e.target, typing = /^(INPUT|TEXTAREA)$/.test(t.tagName) && t.type !== 'range' && t.type !== 'checkbox';
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); var s = $('.ob-src', win); if (s) $('.os-no', s).click(); else if (typing) t.blur(); else done(); return; }
       if (e.key === 'Tab') { var f = $$('button:not(:disabled),input,textarea,[tabindex="0"]', $('.ob-src', win) || win).filter(function (x) { return x.offsetParent; }), a = f[0], z = f[f.length - 1]; if (!win.contains(t)) { e.preventDefault(); a.focus(); } else if (e.shiftKey && t === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && t === z) { e.preventDefault(); a.focus(); } return; }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key) && !$('.ob-src', win)) { e.preventDefault(); e.stopPropagation(); undo(e.key.toLowerCase() === 'y' || e.shiftKey); return; }
       if (typing || $('.ob-src', win) || !V) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { if (t.type === 'range') return; e.preventDefault(); step(e.key === 'ArrowLeft' ? -1 : 1); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { if (V.sel >= 0) { e.preventDefault(); unmark(); } }
@@ -490,6 +520,18 @@
       // photographs placed without an observation
       var l = null; Object.keys(old).map(Number).sort(function (a, b) { return a - b; }).forEach(function (n) { var o = old[n]; if (!l || dot(l.c) !== dot(o.t)) M.list.push(l = { id: id(), c: o.t, p: [] }); l.p.push(photo(o)); });
     }
-    return { open: open, face: face, fit: fit, lines: lines, isOpen: function () { return !!win; }, debug: function () { return M; } };
+    /* An observation is reworded in the report itself: the captions of its photographs follow, except captions of their own */
+    function follow() {
+      var m = A.job() && A.job().state && A.job().state.pho, ed = obsEd(), hit = null; if (win || !m || !m.applied || !m.list || !ed) return;
+      var rows = null; listed(ed).forEach(function (p) {
+        var s = p.dataset.ob && m.list.filter(function (x) { return x.id === p.dataset.ob; })[0]; if (!s || !s.p || !s.p.length || $('.v.o', p)) return;
+        var g = /^([\s\S]*?)\s*((?:\[[\d\s,–—\-&and]+\]\s*)+)\.?$/.exec(text(p)), w = clean(g ? g[1] : text(p)), was = bar(dot(s.c)), say = bar(dot(w)); if (!w || say === was || say === s.say || s.p.some(function (x) { return x.own != null && bar(dot(x.own)) === say; })) return;
+        s.c = w; s.say = ''; rows = rows || H.pairs();
+        rows.forEach(function (r) { var f = H.spec(r.p), x = f && s.p.filter(function (y) { return y.k === f.pl; })[0]; if (x && x.own == null && capText(r.c) === was) { H.caption(r.c, esc(say)); hit = r.p; } });
+      });
+      if (hit) { H.changed(hit); A.save(); }
+    }
+    var followT = 0; page.addEventListener('input', function (e) { if (!e.target.closest || !e.target.closest('.ed[data-k="obs"]')) return; clearTimeout(followT); followT = setTimeout(follow, 700); });
+    return { follow: follow, open: open, face: face, fit: fit, lines: lines, isOpen: function () { return !!win; }, debug: function () { return M; } };
   };
 })(window);

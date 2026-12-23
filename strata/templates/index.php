@@ -5,7 +5,7 @@ $displayName = (string)($_['displayName'] ?? $uid);
 $isAdmin = !empty($_['isAdmin']);
 $initialJobId = (string)($_['initialJobId'] ?? '');
 $standalone = !empty($_['standalone']);
-$appVersion = (string)($_['appVersion'] ?? '9.10.0');
+$appVersion = (string)($_['appVersion'] ?? '9.11.0');
 ?>
 <div id="strata-root"
      class="strata-shell<?php echo $standalone ? ' strata-standalone' : ''; ?>"
@@ -54,8 +54,9 @@ $appVersion = (string)($_['appVersion'] ?? '9.10.0');
       <header class="st-head">
         <div>
           <h1>Jobs</h1>
-          <p class="st-sub">Shared team register. Create a job, upload documents, copy the Job ID for Antigravity, and export to Word.</p>
+          <p class="st-sub">All the team’s jobs. Open one, or start a new one from a Deck card. Click a Job ID to copy it for the AI chat.</p>
         </div>
+        <input type="search" id="jobs-find" class="st-input jobs-find" placeholder="Find a job" aria-label="Find a job by address, number or person" hidden>
         <button type="button" class="st-btn pri" id="btn-new-job">+ New Job</button>
       </header>
       <div id="new-job-bar" class="st-card" hidden>
@@ -135,6 +136,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.10.0');
             <button type="button" id="padd" title="Add another item below">+</button>
             <button type="button" id="pdel" title="Remove this item">−</button>
             <button type="button" id="pcopy" title="Copy paragraph text without numbering"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+            <button type="button" id="ppic" title="Add a picture with a caption below this line"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M4 18l5.5-5.5 4 4 2.5-2.5 5 5"/></svg></button>
           </div>
           <div class="cover">
             <div class="ed" data-k="cover" contenteditable="true" spellcheck="true">
@@ -228,7 +230,8 @@ $appVersion = (string)($_['appVersion'] ?? '9.10.0');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values (green = sure, orange = check, red = missing) and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A.</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. The picture button beside a line puts a picture with a caption in the text.</p>
+              <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
           </div>
@@ -260,7 +263,8 @@ $appVersion = (string)($_['appVersion'] ?? '9.10.0');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A.</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. The picture button beside a line puts a picture with a caption in the text.</p>
+              <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
           </div>
@@ -291,7 +295,8 @@ $appVersion = (string)($_['appVersion'] ?? '9.10.0');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A.</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. The picture button beside a line puts a picture with a caption in the text.</p>
+              <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
           </div>
@@ -328,7 +333,8 @@ $appVersion = (string)($_['appVersion'] ?? '9.10.0');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A.</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. The picture button beside a line puts a picture with a caption in the text.</p>
+              <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
           </div>
@@ -506,8 +512,11 @@ Rules:
     <button type="button" data-cmd="num" title="Numbered paragraph (1.1.)">1.1</button>
     <button type="button" data-cmd="point" title="Point under a paragraph (1)">(1)</button>
     <button type="button" data-cmd="bullet" title="Dot point">•</button>
+    <button type="button" data-cmd="abc" title="Points a) b) c)">a)</button>
+    <button type="button" data-cmd="quote" title="Quote: indented, italic, no number">Quote</button>
     <button type="button" data-cmd="sub" title="Subheading: bold, no number">Sub</button>
     <span class="st-fmt-sep"></span>
+    <button type="button" data-cmd="red" title="Red text, for points still to be checked"><span class="fb-red">A</span></button>
     <button type="button" data-cmd="hilite" title="Highlight yellow">HL</button>
     <button type="button" data-cmd="clear" title="Clear formatting">✕</button>
   </div>
