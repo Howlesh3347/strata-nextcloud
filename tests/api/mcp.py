@@ -34,7 +34,7 @@ s, r = rpc('initialize', {'protocolVersion': '1999-01-01'}); ok('unknown protoco
 s, r = web('POST', A + '/mcp', {'jsonrpc': '2.0', 'method': 'notifications/initialized'}, {'Authorization': 'Bearer ' + T}, nc); ok('notifications are accepted without an answer', s == 202, (s, r))
 s, r = rpc('ping'); ok('ping gives an empty object', r.get('result') == {}, r)
 s, r = web('POST', A + '/mcp', [{'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}, {'jsonrpc': '2.0', 'method': 'notifications/x'}, {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}], {'Authorization': 'Bearer ' + T}, nc); ok('several requests at once', isinstance(r, list) and [x['id'] for x in r] == [1, 2], r)
-s, r = rpc('tools/list'); names = [x['name'] for x in r['result']['tools']]; ok('six tools', len(names) == 6, names)
+s, r = rpc('tools/list'); names = [x['name'] for x in r['result']['tools']]; ok('seven tools', len(names) == 7, names)
 ok('no token, no answer', web('POST', A + '/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}, {}, nc)[0] == 401); ok('wrong token, no answer', rpc('ping', token='nope')[0] == 401)
 ok('nonsense is refused', 'error' in rpc('', raw=b'{{{')[1]); ok('unknown method', rpc('foo/bar')[1]['error']['code'] == -32601); ok('unknown tool', tool('strata_nope')[0])
 e, r = tool('strata_get_briefing'); ok('briefing', not e and 'strata_get_job' in str(r)); e, r = tool('strata_list_templates'); ok('templates', not e and r['templates'], r); slot = r['templates'][0]['slot_id']

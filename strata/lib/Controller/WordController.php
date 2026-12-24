@@ -140,7 +140,7 @@ class WordController extends Controller {
     }
 
     /** Sections to leave out of the finished file: those switched off, except where "Delete in Word" was unticked. */
-    private static function out(array $job): array {
+    public static function out(array $job): array {
         $s = $job['state'] ?? [];
         return array_values(array_diff(array_map('strval', $s['off'] ?? []), array_map('strval', $s['keep'] ?? [])));
     }
@@ -152,6 +152,18 @@ class WordController extends Controller {
                 throw new \RuntimeException('The editor has not finished saving. Try again in a few seconds.');
             }
             return new DataDownloadResponse($this->word->finished($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages), $this->title($j) . '.docx', self::TYPE);
+        });
+    }
+
+    /** The last look: the finished report checked for what stands out, without an opinion. */
+    #[NoAdminRequired]
+    public function review(string $jobId, array $values = [], array $groups = [], array $pages = [], string $using = ''): Response {
+        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages, $using) {
+            if (!$this->word->settle($jobId, $j['slot_id'], $using)) {
+                throw new \RuntimeException('The editor has not finished saving. Try again in a few seconds.');
+            }
+            $r = $this->word->review($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages);
+            return ['facts' => $r['facts'], 'checks' => $r['checks'], 'notes' => $r['notes']];
         });
     }
 

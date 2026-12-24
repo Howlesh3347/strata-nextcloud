@@ -37,6 +37,7 @@ return [
         ['name' => 'word#gone', 'url' => '/api/v1/jobs/{jobId}/word/gone', 'verb' => 'POST'],
         ['name' => 'word#claim', 'url' => '/api/v1/jobs/{jobId}/word/claim', 'verb' => 'POST'],
         ['name' => 'word#finished', 'url' => '/api/v1/jobs/{jobId}/word/finished', 'verb' => 'POST'],
+        ['name' => 'word#review', 'url' => '/api/v1/jobs/{jobId}/word/review', 'verb' => 'POST'],
         ['name' => 'word#toCard', 'url' => '/api/v1/jobs/{jobId}/word/card', 'verb' => 'POST'],
         ['name' => 'word#viewFile', 'url' => '/api/v1/jobs/{jobId}/word/view/{key}', 'verb' => 'GET'],
         ['name' => 'word#callback', 'url' => '/api/v1/jobs/{jobId}/word/callback/{key}', 'verb' => 'POST'],

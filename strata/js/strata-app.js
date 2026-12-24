@@ -2122,6 +2122,32 @@
       if (l.length) openModal('Check these lines in the Word file', gaps + '<p>' + (l.length === 1 ? 'One line' : l.length + ' lines') + ' could not be matched with the Word file. Compare them before you send it:</p><ul>' + l.slice(0, 20).map(function (t) { return '<li>' + esc(t.slice(0, 220)) + '</li>'; }).join('') + '</ul>');
     }, function (e) { $('#ws-status').textContent = 'Not finished'; toast(e.message); });
   }
+  /* the last look at the finished report: what Strata finds by itself, and what the assistant found */
+  function whenWord(run, busy) {
+    WV.start(); $('#ws-status').textContent = busy;
+    var id = CUR_JOB.id, n = 0, t = setInterval(function () {
+      if (!CUR_JOB || CUR_JOB.id !== id || !WV.running()) { clearInterval(t); return; }
+      if (WV.isReady()) { clearInterval(t); WV.sync().then(run); }
+      else if (++n > 240 || WV.failed()) { clearInterval(t); $('#ws-status').textContent = 'Not finished'; toast(WV.failed() || 'The Word layer did not open in time. Try again.'); }
+    }, 250);
+  }
+  function showReview() {
+    var row = function (x) { return '<li class="' + (x.level === 'look' ? 'look' : 'fix') + '">' + (x.where ? '<b>' + esc(x.where) + '</b> ' : '') + esc(x.what) + (x.fix ? '<small>' + esc(x.fix) + '</small>' : '') + '</li>'; };
+    var part = function (t, l) { return l.length ? '<h4>' + t + '</h4><ul class="rv">' + l.map(row).join('') + '</ul>' : ''; };
+    var both = function (l) { return part('Fix before sending', l.filter(function (x) { return x.level !== 'look'; })) + part('Worth a look', l.filter(function (x) { return x.level === 'look'; })); };
+    openModal('Final review', '<p class="st-sub" id="rv-own">Reading the finished report…</p><div id="rv-ai"></div>', true);
+    var c = CUR_JOB.state && CUR_JOB.state.check, say = 'Job ID: ' + CUR_JOB.id + ' — final review';
+    $('#rv-ai').innerHTML = '<h3>Review by the Analysis Module</h3>' + (c && c.t ? '<p class="st-sub">' + new Date(c.t * 1000).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) + (c.verdict ? '. <strong>' + esc(c.verdict) + '</strong>' : '') + '</p>' + (both(c.items || []) || '<p>Nothing stood out.</p>') : '') +
+      '<p class="st-sub">Logic, photographs and layout are read by the Analysis Module. ' + (c && c.t ? 'For a new review, paste' : 'Paste') + ' this into the chat: <button type="button" class="st-btn sm" id="rv-copy">' + esc(say) + '</button></p>';
+    $('#rv-copy').addEventListener('click', function () { navigator.clipboard.writeText(say).then(function () { toast('Copied for the chat'); }, function () {}); });
+    whenWord(function () {
+      WV.finish('review').then(function (r) {
+        $('#ws-status').textContent = 'Synced'; var el = $('#rv-own'); if (!el) return;
+        var gaps = (PH ? PH.missing() : []).filter(function (t) { return !/^Photograph/.test(t); }).map(function (t) { return { level: 'fix', where: '', what: 'No picture yet: ' + t }; });
+        el.outerHTML = '<h3>Checked by Strata</h3>' + (r.notes || []).map(function (t) { return '<p class="st-sub">' + esc(t) + '</p>'; }).join('') + (both(r.checks.concat(gaps)) || '<p>Nothing left over, missing or out of place.</p>');
+      }, function (e) { $('#ws-status').textContent = 'Not finished'; var el = $('#rv-own'); if (el) el.textContent = e.message; });
+    }, 'Reading the finished report…');
+  }
   function showChanges() {
     openModal('Changes written to the Word file', '<p class="st-sub">Saving what was typed…</p>', true);
     WV.changes().then(function (r) { $('#st-modal-body').innerHTML = (r.ok ? '' : '<p class="st-sub">The editor is still saving. Open this again in a few seconds for the last lines.</p>') + r.html; }, function (e) { $('#st-modal-body').innerHTML = '<p class="st-sub">' + esc(e.message) + '</p>'; });
@@ -2157,6 +2183,7 @@
     m.innerHTML = '<div class="mh">Export Report</div>' +
       '<button type="button" id="m-exp-word"><strong>' + (WV ? 'Download Word file (.docx)' : 'Export Word (.docx)') + '</strong></button>' +
       (WV && WV.isReady() && CUR_JOB.card_id ? '<button type="button" id="m-exp-card">Save Word file to the Deck card</button>' : '') +
+      (WV ? '<button type="button" id="m-exp-review">Final review</button>' : '') +
       (WV && WV.isReady() ? '<button type="button" id="m-exp-log">See every change</button><button type="button" id="m-exp-new">Start again from the template…</button>' : '') +
       '<div class="mh">Offline Save File</div>' +
       '<button type="button" id="m-exp-save">Export Save (.save.json)</button>' +
@@ -2165,6 +2192,7 @@
     m.style.left = Math.max(12, r.right - 220) + 'px'; m.style.top = (r.bottom + 6) + 'px'; m.hidden = false;
     $('#m-exp-word', m).addEventListener('click', function () { m.hidden = true; runExportWord(); });
     if ($('#m-exp-card', m)) $('#m-exp-card', m).addEventListener('click', function () { m.hidden = true; finishWord(true); });
+    if ($('#m-exp-review', m)) $('#m-exp-review', m).addEventListener('click', function () { m.hidden = true; showReview(); });
     if ($('#m-exp-log', m)) $('#m-exp-log', m).addEventListener('click', function () { m.hidden = true; showChanges(); });
     if ($('#m-exp-new', m)) $('#m-exp-new', m).addEventListener('click', function () {
       m.hidden = true;

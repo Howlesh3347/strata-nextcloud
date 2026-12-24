@@ -707,6 +707,13 @@ class Engine {
         }
     }
 
+    /** A copy to be drawn as pictures: what the editor draws wrongly is eased first, so that nobody takes it for a fault. */
+    public static function toDraw(string $bytes, ?callable $picture): string {
+        $d = Docx::load($bytes);
+        self::easeForEditor($d, $picture);
+        return $d->bytes();
+    }
+
     /** Three template details online editors draw wrongly. Only the editor's copy gets these. */
     private static function easeForEditor(Docx $d, ?callable $picture): void {
         $doc = $d->xml('word/document.xml');
@@ -2400,6 +2407,13 @@ class Engine {
             }
         }
         $L = $rows($m);
+        // only the first photograph starts a page. Rows made like the first carried that along, and Word then puts one on a page
+        foreach (array_slice($L, 1) as [$a]) {
+            foreach (Docx::all($a, 'pageBreakBefore') as $x) {
+                Docx::drop($x);
+                $m->touch($part);
+            }
+        }
         $left = count($L);
         $used = false;
         foreach (array_reverse($L) as [$a, $c]) {
@@ -2593,6 +2607,11 @@ class Engine {
                 if (!$pp) {
                     $pp = Docx::mk($p, 'pPr');
                     $p->insertBefore($pp, $p->firstChild);
+                }
+                // only the first one: rows made like it would each start a page in Word (LibreOffice ignores it inside a table)
+                foreach ($i ? Docx::kids($pp, 'pageBreakBefore') : [] as $x) {
+                    Docx::drop($x);
+                    $m->touch('word/document.xml');
                 }
                 foreach ($i ? ['keepNext'] : ['pageBreakBefore', 'keepNext'] as $l) {
                     if (!Docx::kid($pp, $l)) {

@@ -5,6 +5,7 @@ namespace OCA\Strata\Service;
 
 use OCA\Strata\Word\Docx;
 use OCA\Strata\Word\Engine;
+use OCA\Strata\Word\Review;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
@@ -566,6 +567,9 @@ class WordService {
     }
 
     public function viewFile(string $jobId, string $key): ?string {
+        if (preg_match('/^check[0-9a-f]{16}$/', $key)) {
+            return $this->storage->getWord($jobId, $key);
+        }
         $slot = $this->slotOf($jobId, $key);
         return $slot === null ? null : $this->storage->getWord($jobId, self::f($slot, 'view-' . $key));
     }
@@ -737,7 +741,11 @@ class WordService {
                 throw new \InvalidArgumentException('This job has no Word file yet.');
             }
             $new = $this->bringUp($job, $r['data'], $master, $values, array_flip(array_map('strval', $r['data']['wp'] ?? [])), [], $groups);
-            if ($new !== $master) {
+            if ($pages || $groups) {
+                // what the page knew about lines and page numbers, for a review without an open window
+                $r['data']['last'] = ['groups' => $groups, 'pages' => $pages];
+            }
+            if ($new !== $master || $pages || $groups) {
                 $this->save($jobId, $slot, $r['data']);
             }
             $d = Docx::load($new);
@@ -753,5 +761,148 @@ class WordService {
             $d->sweep();
             return $d->bytes();
         });
+    }
+
+    // ---- the last look at the finished report ----
+
+    /**
+     * The finished report, read line by line, with what can be found without judgement.
+     * @param array|null $given what an open window sends along; without one the last download's is used
+     * @return array{text:string,facts:array,checks:array,notes:string[],bytes:string}
+     */
+    public function review(array $job, array $off, array $values = [], ?array $groups = null, ?array $pages = null): array {
+        $r = $this->row($job['id'], $job['slot_id']);
+        if (!$r) {
+            throw new \InvalidArgumentException('This job has no Word file yet. Open it once in Strata.');
+        }
+        $f = [];
+        foreach ($job['fill']['f'] ?? [] as $k => $v) {
+            if (is_array($v) && is_scalar($v['v'] ?? null)) {
+                $f[(string)$k] = (string)$v['v'];
+            }
+        }
+        $last = $r['data']['last'] ?? [];
+        $groups ??= ['today' => [date('Y-m-d')]] + (is_array($last['groups'] ?? null) ? $last['groups'] : []);
+        $bytes = $this->finished($job, $off, $values ?: array_filter($f, static fn ($v) => trim($v) !== '' && !preg_match('/^X\w+X$/', $v)), $groups, $pages ?? $last['pages'] ?? []);
+        $d = Docx::load($bytes);
+        $lines = Review::lines($d);
+        $firm = $this->jobs->jobTemplate($job['id'], $job['slot_id'])['firm'] ?? [];
+        $checks = Review::check($d, $lines, ['address' => (string)$job['address'], 'no' => (string)($f['project_no'] ?? ''), 'prefix' => is_array($firm) ? (string)($firm['prefix'] ?? '') : '', 'f' => $f, 'today' => date('d/m/Y', strtotime((string)($groups['today'][0] ?? 'now')) ?: time())]);
+        $notes = [];
+        if ((int)($job['state']['ai'] ?? 0) > $r['claimed']) {
+            $notes[] = 'Changes sent to this job are not in the Word file yet: they go in when somebody opens the job in Strata. This is the report without them.';
+        }
+        return ['text' => Review::text($lines), 'facts' => Review::facts($lines), 'checks' => $checks, 'notes' => $notes, 'bytes' => $bytes];
+    }
+
+    /**
+     * Pages of the finished report as one picture, eight at most, drawn by the editor. Word itself can break a line elsewhere.
+     * @return array{jpg:string,from:int,to:int,all:int,ends:array<int,int>} ends: how far down each page is filled, in per cent
+     */
+    public function sheet(string $jobId, string $bytes, int $from, int $to): array {
+        $zip = $this->drawn($jobId, $bytes);
+        $z = new \ZipArchive();
+        if ($z->open($zip) !== true) {
+            throw new \RuntimeException('The pages could not be drawn.');
+        }
+        $names = [];
+        for ($i = 0; $i < $z->numFiles; $i++) {
+            $n = (string)$z->getNameIndex($i);
+            if (preg_match('/(\d+)\.(png|jpe?g)$/i', $n, $m)) {
+                $names[(int)$m[1]] = $n;
+            }
+        }
+        ksort($names);
+        $names = array_values($names);
+        $all = count($names);
+        if ($all < 1) {
+            $z->close();
+            throw new \RuntimeException('The pages could not be drawn.');
+        }
+        $from = max(1, min($from, $all));
+        $to = min($all, $from + 7, max($from, $to));
+        $n = $to - $from + 1;
+        [$cols, $w] = $n === 1 ? [1, 1000] : ($n === 2 ? [2, 900] : [min(4, $n), 470]);
+        $h = (int)round($w * 1.4142);
+        $out = imagecreatetruecolor($cols * ($w + 10) + 10, (int)ceil($n / $cols) * ($h + 32) + 10);
+        imagefill($out, 0, 0, imagecolorallocate($out, 120, 124, 128));
+        $white = imagecolorallocate($out, 255, 255, 255);
+        $ends = [];
+        for ($i = 0; $i < $n; $i++) {
+            $im = @imagecreatefromstring((string)$z->getFromName($names[$from - 1 + $i]));
+            if (!$im) {
+                continue;
+            }
+            $x = 10 + ($i % $cols) * ($w + 10);
+            $y = 26 + intdiv($i, $cols) * ($h + 32);
+            imagefilledrectangle($out, $x, $y, $x + $w - 1, $y + $h - 1, $white);
+            imagecopyresampled($out, $im, $x, $y, 0, 0, $w, $h, imagesx($im), imagesy($im));
+            imagestring($out, 5, $x, $y - 18, 'Page ' . ($from + $i) . ' of ' . $all, $white);
+            $ends[$from + $i] = self::filled($im);
+            imagedestroy($im);
+        }
+        $z->close();
+        ob_start();
+        imagejpeg($out, null, 74);
+        imagedestroy($out);
+        return ['jpg' => (string)ob_get_clean(), 'from' => $from, 'to' => $to, 'all' => $all, 'ends' => $ends];
+    }
+
+    /** How far down the text of a page reaches, between header and footer. */
+    private static function filled(\GdImage $im): int {
+        $s = imagecreatetruecolor(60, 85);
+        imagefill($s, 0, 0, imagecolorallocate($s, 255, 255, 255));
+        imagecopyresampled($s, $im, 0, 0, 0, 0, 60, 85, imagesx($im), imagesy($im));
+        $end = 0;
+        for ($y = 12; $y < 77; $y++) {
+            for ($x = 4; $x < 56; $x++) {
+                $c = imagecolorat($s, $x, $y);
+                if ((($c >> 16) & 255) + (($c >> 8) & 255) + ($c & 255) < 690) {
+                    $end = $y;
+                    break;
+                }
+            }
+        }
+        imagedestroy($s);
+        return $end ? (int)round(($end - 11) / 65 * 100) : 0;
+    }
+
+    /** The pages as pictures in a zip, kept for an hour next to the server's other passing files. */
+    private function drawn(string $jobId, string $bytes): string {
+        $dir = sys_get_temp_dir() . '/strata-pages';
+        @mkdir($dir, 0700);
+        foreach (glob($dir . '/*.zip') ?: [] as $x) {
+            if (filemtime($x) < time() - 3600) {
+                @unlink($x);
+            }
+        }
+        // the file holds the time it was made: what counts is what stands in it
+        $body = Docx::load($bytes)->raw['word/document.xml'] ?? $bytes;
+        $file = $dir . '/' . sha1($jobId . $body) . '.zip';
+        if (is_file($file) && filesize($file) > 100) {
+            return $file;
+        }
+        if ($this->editorUrl() === '') {
+            throw new \RuntimeException('Pages can only be shown when Word View is set up.');
+        }
+        $key = 'check' . bin2hex(random_bytes(8));
+        $this->storage->putWord($jobId, $key, Engine::toDraw($bytes, fn (string $b, float $t) => $this->logo($b, $t)));
+        try {
+            $body = ['async' => false, 'filetype' => 'docx', 'outputtype' => 'png', 'key' => $key, 'title' => 'report.docx', 'url' => $this->link('viewFile', $jobId, $key), 'thumbnail' => ['first' => false, 'aspect' => 1, 'width' => 1000, 'height' => 1414]];
+            for ($i = 0; $i < 40; $i++) {
+                $a = $this->post('/ConvertService.ashx', $body);
+                if (isset($a['error']) || !empty($a['endConvert'])) {
+                    break;
+                }
+                usleep(1500000);
+            }
+            if (empty($a['endConvert']) || empty($a['fileUrl'])) {
+                throw new \RuntimeException('The pages could not be drawn' . (isset($a['error']) ? ' (' . $a['error'] . ')' : '') . '. Look at the report in Word instead.');
+            }
+            file_put_contents($file, $this->fetch((string)$a['fileUrl']), LOCK_EX);
+        } finally {
+            $this->storage->deleteWord($jobId, $key);
+        }
+        return $file;
     }
 }

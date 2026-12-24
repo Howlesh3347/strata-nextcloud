@@ -8,7 +8,7 @@ namespace OCA\Strata\Service;
  * no place for, and says so, so that nothing disappears without a word.
  */
 class PatchGuard {
-    private const TOP = ['f', 'blocks', 'src', 'fig', 'opt', 'off', 'open', 'offWhy', 'job', 'tag', 't', 'docs', 'slot', 'hub', 'version'];
+    private const TOP = ['f', 'blocks', 'src', 'fig', 'opt', 'off', 'open', 'offWhy', 'job', 'tag', 't', 'docs', 'slot', 'hub', 'version', 'check'];
 
     /**
      * @param string[] $blocks places the template has for drafted text  @param string[] $parts sections and parts of the template
@@ -30,6 +30,21 @@ class PatchGuard {
             if (isset($p[$k]) && !is_array($p[$k])) {
                 unset($p[$k]);
                 $say[] = $k . ': has to be an object, left out.';
+            }
+        }
+        if (isset($p['check'])) {
+            // findings of the final review: plain words only
+            $c = is_array($p['check']) ? $p['check'] : [];
+            $txt = static fn ($v, int $n): string => is_scalar($v) ? mb_substr(trim(strip_tags((string)$v)), 0, $n) : '';
+            $items = [];
+            foreach (is_array($c['items'] ?? null) ? array_slice($c['items'], 0, 40) : [] as $x) {
+                if (is_array($x) && $txt($x['what'] ?? '', 600) !== '') {
+                    $items[] = ['level' => ($x['level'] ?? '') === 'look' ? 'look' : 'fix', 'where' => $txt($x['where'] ?? '', 80), 'what' => $txt($x['what'], 600), 'fix' => $txt($x['fix'] ?? '', 600)];
+                }
+            }
+            $p['check'] = ['verdict' => $txt($c['verdict'] ?? '', 200), 'items' => $items];
+            if (is_array($c['items'] ?? null) && count($items) < count($c['items'])) {
+                $say[] = 'check: findings without "what", or more than 40, were left out.';
             }
         }
         foreach ($p['f'] ?? [] as $k => $v) {

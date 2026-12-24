@@ -452,6 +452,7 @@ class JobService {
         }
         if (isset($payload['state']) && is_array($payload['state'])) {
             $in = $payload['state'];
+            unset($in['check']); // findings come from the assistant only: a window may still hold older ones
             if ($stale) {
                 unset($in['wb'], $in['wl'], $in['wv'], $in['wf']); // what goes with that wording
             }
@@ -504,7 +505,9 @@ class JobService {
             }
             $fill = $this->mergeFill($fill, $p);
             // open windows watch this to know that the change came from outside and still has to reach the Word file
-            $state['ai'] = (int)($state['ai'] ?? 0) + 1;
+            if (array_diff(array_keys($p), ['check', 'tag', 't', 'version', 'hub', 'slot'])) {
+                $state['ai'] = (int)($state['ai'] ?? 0) + 1;
+            }
             if (!empty($p['job']['address']) && is_string($p['job']['address'])) {
                 $address = trim($p['job']['address']);
             } elseif (!empty($p['f']['address']['v']) && is_string($p['f']['address']['v'])) {
@@ -532,6 +535,9 @@ class JobService {
             }
             if (isset($p['opt']) && is_array($p['opt'])) {
                 $state['opt'] = array_merge(is_array($state['opt'] ?? null) ? $state['opt'] : [], $p['opt']);
+            }
+            if (isset($p['check']) && is_array($p['check'])) {
+                $state['check'] = $p['check'] + ['t' => time(), 'tag' => is_string($p['tag'] ?? null) ? mb_substr($p['tag'], 0, 60) : ''];
             }
             if (isset($p['off']) && is_array($p['off'])) {
                 $state['off'] = array_values(array_unique(array_merge(is_array($state['off'] ?? null) ? $state['off'] : [], $p['off'])));

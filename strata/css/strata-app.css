@@ -867,3 +867,11 @@ html.ob-open { overflow: hidden; }
 .st-cmenu { z-index: 175; }
 #st-obs .oc-t.post::after { content: ''; position: absolute; right: -7px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: #f0b429; }
 #st-obs .ov-frame { position: absolute; top: 0; bottom: 0; box-shadow: 0 0 0 9999px rgba(8, 9, 11, .82); pointer-events: none; }
+
+/* final review */
+#st-modal .rv { list-style: none; margin: 4px 0 14px; padding: 0; }
+#st-modal .rv li { margin: 0 0 6px; padding: 7px 12px; border-left: 3px solid var(--bad, #e5484d); background: var(--ui); border-radius: 0 6px 6px 0; line-height: 1.45; }
+#st-modal .rv li.look { border-left-color: #f0963a; }
+#st-modal .rv li b { margin-right: 6px; }
+#st-modal .rv li small { display: block; margin-top: 2px; color: var(--mut); }
+#st-modal h3 { margin: 14px 0 4px; font-size: 16px; color: inherit; } #st-modal h4 { margin: 10px 0 2px; font-size: 13px; color: var(--mut); font-weight: 600; }

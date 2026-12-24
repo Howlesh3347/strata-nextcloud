@@ -1,4 +1,4 @@
-# The Nextcloud apps, part by part (v9.12.0)
+# The Nextcloud apps, part by part (v9.13.0)
 
 For whoever changes the apps. Installing is in the README.
 
@@ -27,6 +27,7 @@ For whoever changes the apps. Installing is in the README.
 | `js/strata-word.js` | Builds the first Word file from the template in the browser (also the offline export) |
 | `lib/Word/Engine.php` | Everything done to the .docx on the server: merge, coloured copy, values, lists, pictures, photo rows, parts taken out, contents list |
 | `lib/Word/Para.php`, `Docx.php` | Changing words inside a paragraph without touching its formatting; reading and writing the package |
+| `lib/Word/Review.php` | Reads the finished report line by line with its numbers and finds what needs no judgement |
 | `lib/Service/WordService.php` | Opens and saves editor sessions, brings the master up to date, makes the finished file |
 | `lib/Service/JobService.php` | Jobs. One change at a time per job (lock), so the page, a colleague and the AI never overwrite each other |
 | `lib/Service/PatchGuard.php` | Checks what the Analysis Module sends and lists what was left out |
@@ -66,6 +67,7 @@ Wording goes into the open file at once. Pictures, marks, photo rows and parts t
 - The template's yellow means "decide this". It goes once something is decided, and stays on the rest.
 - In the editor's copy only: trailing blanks in the header are cut and photo rows are a hair lower, so pages fall where they do in Word.
 - Change `LINK_VERSION` in `WordService.php` whenever the plugin changes; browsers keep the old one otherwise.
+- A photo row made like the first one must not keep `pageBreakBefore`: Word obeys it in every row, LibreOffice and ONLYOFFICE do not show it. What only Microsoft Word shows has to be checked in the file itself.
 - The server's `key` is the newest copy, not always the one a window works in. Every save, download and fresh copy says which one that is (`using`), and that one has to answer (`settle`).
 - Enter after a heading makes the browser start a bare block. `bareLines` turns it into a line with a kind; anything else in a section never reaches Word.
 - A line taken out on the page is remembered (`dels`) for as long as the job is open. A fresh copy made just before would otherwise bring it back.
@@ -75,7 +77,7 @@ Wording goes into the open file at once. Pictures, marks, photo rows and parts t
 - Highlighting can sit on the paragraph mark or an empty run as well as on the words.
 
 ### 1.7 Analysis Module connection
-The client names it should spell exactly are set by an admin under Access & Purge → Client names. Address: `/apps/strata/api/v1/mcp` with a personal token. Tools: `strata_get_briefing`, `strata_list_jobs`, `strata_get_job`, `strata_get_document` (long text in parts with `offset`), `strata_update_job`, `strata_list_templates`. The answer to an update has `notes`: made-up section names, values without a colour, crops out of range, firm details and so on are left out or put right, and said so. Anything that could run in the page (scripts, frames, event attributes) is taken out of drafted text.
+The client names it should spell exactly are set by an admin under Access & Purge → Client names. Address: `/apps/strata/api/v1/mcp` with a personal token. Tools: `strata_get_briefing`, `strata_list_jobs`, `strata_get_job`, `strata_get_document` (long text in parts with `offset`), `strata_update_job`, `strata_list_templates`, `strata_review_report` (the finished report as text, checks and rules; with `pages` the pages as one picture, drawn by ONLYOFFICE and kept for an hour in the server's temporary folder). `rules/final-review.md` is a copy of the skill's rule 15, made by `tools/build_kit.py`. Findings come back as `check` in a patch and are kept in `state.check`; they do not count as a change to the report. The answer to an update has `notes`: made-up section names, values without a colour, crops out of range, firm details and so on are left out or put right, and said so. Anything that could run in the page (scripts, frames, event attributes) is taken out of drafted text.
 
 ## 2. Deck Folders
 Pick a folder on a board and every card gets `<board>/<card>/` with its attachments and `Card description.md`. It works both ways, and a job every five minutes catches what was missed. Nothing is ever deleted: folders of deleted cards go to `_Deleted cards`, removed attachments to `_Removed from card`. Strata starts a job from a card and reads the card's files where they are.
@@ -87,6 +89,7 @@ Never against the live site.
 |---|---|---|
 | `tests/word/everyday.py` | 47 checks of a normal working day: undo, pasting, lists, looks reaching Word, pictures in the text, choices, addresses, search, emails | same as below |
 | `tests/word/appendices.py` | 31 checks: unused photo slots, one and several drawings, Appendix C with Document Review, up to the downloaded file | same as below |
+| `tests/word/review.py` | 21 checks: two photographs on a page, the automatic checks, the assistant's tool with page pictures, findings shown in Strata | same as below |
 | `tests/word/photos.py` | 30 checks of the photographs and observations window, up to the downloaded file, and that Word stays usable while a picture changes | same as below |
 | `tests/word/by_hand.py` | 32 checks with mouse, keyboard and clipboard: early typing, values, pasting, closing right after typing, pictures, rows, contents list, last pages, two people | `STRATA_URL STRATA_USER STRATA_PASS` (and `…USER2`, `…PASS2`) |
 | `tests/api/mcp.py` | 33 checks of the Analysis Module connection and of saving at the same moment | same |

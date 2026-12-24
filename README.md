@@ -7,6 +7,7 @@ A workspace for engineering reports inside Nextcloud. Fill in a report on a clea
 - **Pictures.** Drop files on a figure or pick them from the job's documents, crop, add labels, an outline and a north mark. Pictures in the text get a numbered caption.
 - **Photographs and observations.** One window takes photographs out of the job's documents, groups them into observations with one caption each, and fills the Observations section and the photo appendix. Word is kept light while you work and gets the good copies in the download.
 - **AI connection.** Any assistant that supports remote MCP can read a job's documents and draft into it, with a personal token. It says what it left out and why.
+- **Final review.** Strata reads the finished report for what is left over, missing or leads nowhere. The assistant gets the same report as text and as pictures of its pages, with rules on what is worth reporting.
 - **Deck.** With the Deck Folders app, each Deck card is a real folder with its attachments, and a job can start from a card.
 
 ## What is here
@@ -49,6 +50,7 @@ python3 tests/word/by_hand.py
 python3 tests/word/everyday.py
 python3 tests/word/photos.py
 python3 tests/word/appendices.py
+python3 tests/word/review.py
 php tests/word/engine.php your-template.docx
 ```
 

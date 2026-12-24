@@ -1006,8 +1006,8 @@
     }
 
     // ---- finished file, changes ----
-    function finish(toCard, again1) {
-      return (ready ? ask('look').then(function () { return inStep(3); }, function () {}).then(function () { return ask('flush'); }).catch(function () {}) : Promise.resolve()).then(function () { return new Promise(function (ok) { setTimeout(ok, 500); }); }).then(A.saveNow).then(function () { return ready ? ask('pages', { ids: $$('section.sec[data-wp]', page).map(function (s) { return META.wp[s.dataset.wp]; }).filter(Boolean) }).catch(function () { return {}; }) : {}; }).then(function (pg) { return A.api('POST', jobUrl(toCard ? '/card' : '/finished'), { values: valuesNow(), groups: groupsNow(), pages: pg || {}, using: ready ? using : '' }, !toCard); }).catch(function (e) {
+    function finish(toCard, again1) { // toCard: 'review' reads the finished report instead
+      return (ready ? ask('look').then(function () { return inStep(3); }, function () {}).then(function () { return ask('flush'); }).catch(function () {}) : Promise.resolve()).then(function () { return new Promise(function (ok) { setTimeout(ok, 500); }); }).then(A.saveNow).then(function () { return ready ? ask('pages', { ids: $$('section.sec[data-wp]', page).map(function (s) { return META.wp[s.dataset.wp]; }).filter(Boolean) }).catch(function () { return {}; }) : {}; }).then(function (pg) { return A.api('POST', jobUrl(toCard === 'review' ? '/review' : toCard ? '/card' : '/finished'), { values: valuesNow(), groups: groupsNow(), pages: pg || {}, using: ready ? using : '' }, !toCard); }).catch(function (e) {
         // the editor lost touch with its copy: a new one takes what the page has, and then once more
         if (again1 || !on || !/not finished saving/.test(e.message)) throw e;
         return open(true).then(function () { return new Promise(function (ok) { var c = 0, t = setInterval(function () { if ((ready && !next && !syncing && !behind()) || ++c > 160 || !on) { clearInterval(t); ok(); } }, 250); }); }).then(function () { return finish(toCard, true); });
