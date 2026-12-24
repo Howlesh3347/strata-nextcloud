@@ -179,15 +179,20 @@
       $$('.sec .ed[data-k]', page).forEach(function (ed) { if ($('[data-pid]', ed)) { A.job().blocks = A.job().blocks || {}; A.job().blocks[ed.dataset.k] = ed.innerHTML; } });
       A.scheduleSave();
     }
+    /* one after the other: two copies asked for at the same moment could leave the server with another one than this window uses */
+    var asking = Promise.resolve(), using = ''; // using: the copy this window works in, whatever is being prepared behind it
     function open(fresh) {
       if (!A.job() || !A.tpl() || !A.tpl().processed) return Promise.resolve();
-      var me = ++opening, first = !editor, behind1 = !first && ready, sig = '';
+      var me = ++opening; return asking = asking.catch(function () {}).then(function () { return me === opening && A.job() ? openNow(me, fresh) : null; });
+    }
+    function openNow(me, fresh) {
+      var first = !editor, behind1 = !first && ready, sig = '';
       if (!behind1) setCover('Opening the Word file…');
       return A.api('GET', jobUrl()).then(function (m) { return m.exists ? m : start(); }).then(function (m) {
         if (me !== opening) return null;
         META = m; META.wp = m.wp || {}; META.spans = m.spans || {};
         askOff = offList().slice(); sig = figSig(); if (!behind1) openSig = sig;
-        return A.api('POST', jobUrl('/open'), { spans: spansNow(), values: valuesNow(), groups: groupsNow(), off: askOff, fresh: !!fresh });
+        return A.api('POST', jobUrl('/open'), { spans: spansNow(), values: valuesNow(), groups: groupsNow(), off: askOff, fresh: !!fresh, using: ready ? using : '' });
       }).then(function (o) {
         if (!o || me !== opening) return null;
         origin = new URL(o.api).origin; key = o.key; canPush = canPush || !o.joined; nextOff = o.off || askOff;
@@ -200,7 +205,7 @@
       var old = editor, oldHolder = holder, id = 'ww-ed-' + (++seq);
       holder = document.createElement('div'); holder.className = 'ww-holder'; holder.innerHTML = '<div id="' + id + '"></div>'; noGrab(holder);
       stage.appendChild(holder);
-      viewOff = {}; nextOff.forEach(function (i) { viewOff[i] = 1; }); ready = false; src = null; DOC = null; seen = {}; missing = {}; tried = {}; same = {}; mem = {}; opening1 = true; copyNo++; waits = {}; A.closeCard(); bar.hidden = true;
+      using = cfg.document.key; viewOff = {}; nextOff.forEach(function (i) { viewOff[i] = 1; }); ready = false; src = null; DOC = null; seen = {}; missing = {}; tried = {}; same = {}; mem = {}; opening1 = true; copyNo++; waits = {}; A.closeCard(); bar.hidden = true;
       if (oldHolder) oldHolder.classList.add('old');
       var alive = false;
       cfg.events = {
@@ -221,7 +226,7 @@
        Once it is ready and the person pauses, the two change places at the same spot. */
     function mountNext(cfg, off, sig) {
       dropNext();
-      var id = 'ww-ed-' + (++seq), h = document.createElement('div'), n = next = { holder: h, off: off, sig: sig, src: null, frame: null, doc: null, going: false };
+      var id = 'ww-ed-' + (++seq), h = document.createElement('div'), n = next = { holder: h, off: off, sig: sig, key: cfg.document.key, src: null, frame: null, doc: null, going: false };
       h.className = 'ww-holder next'; h.innerHTML = '<div id="' + id + '"></div>'; noGrab(h); stage.appendChild(h);
       cfg.events = { onAppReady: function () { n.alive = true; }, onError: function () { failNext(n); }, onOutdatedVersion: function () { failNext(n); } };
       n.editor = new global.DocsAPI.DocEditor(id, cfg);
@@ -251,7 +256,7 @@
         ask('flush').catch(function () {});
         var old = editor, oldHolder = holder; oldHolder.classList.add('old');
         next = null; clearInterval(n.guard);
-        editor = n.editor; holder = n.holder; frame = n.frame; src = n.src; openSig = n.sig;
+        editor = n.editor; holder = n.holder; frame = n.frame; src = n.src; openSig = n.sig; using = n.key;
         viewOff = {}; n.off.forEach(function (i) { viewOff[i] = 1; });
         ready = false; DOC = null; seen = {}; missing = {}; tried = {}; same = {}; mem = {}; opening1 = true; copyNo++; A.closeCard(); bar.hidden = true;
         onDoc(n.doc);
@@ -265,7 +270,7 @@
     function close() {
       opening++; late = 0; clearTimeout(reopenT); clearTimeout(watchT); dropNext();
       if (editor) drop(editor, holder);
-      editor = holder = src = DOC = META = null; ready = false; key = ''; ignore = {}; dels = {}; forced = {}; bar.hidden = true; A.closeCard(); setCover('');
+      editor = holder = src = DOC = META = null; ready = false; key = using = ''; ignore = {}; dels = {}; forced = {}; bar.hidden = true; A.closeCard(); setCover('');
     }
     /* parts deleted from Word. A part that is only hidden in Simplified View stays in Word */
     function offList() { var s = A.job().state || {}, keep = s.keep || []; return (s.off || []).filter(function (i) { return keep.indexOf(i) < 0; }); }
@@ -487,8 +492,11 @@
 
       // pictures put in with Word: the page shows that there is one
       P.forEach(function (x) {
-        if (!x.id || x.off || D.t[x.id] === undefined || x.el.closest('table') || $('.wimg', x.el) || server(x) || /^X\w+X$/.test(norm(D.t[x.id]))) return;
-        var w = $('.wpic', x.el), n = D.pics[x.id] || 0;
+        var w = $('.wpic', x.el);
+        // a place for a drawing that is empty again: the picture still in this copy is on its way out
+        if (w && /^X\w+X$/.test(norm(SW.pageText(x.el)))) { w.remove(); return; }
+        if (!x.id || x.off || D.t[x.id] === undefined || x.el.closest('table') || $('.wimg', x.el) || server(x) || /^X\w+X$/.test(norm(D.t[x.id])) || /^X\w+X$/.test(norm(SW.pageText(x.el)))) return;
+        var n = D.pics[x.id] || 0;
         if (!!w === !!n) return;
         if (w) w.remove(); else { w = document.createElement('span'); w.className = 'wpic'; w.setAttribute('data-gen', '1'); w.contentEditable = 'false'; w.textContent = 'Picture, placed in Word View'; x.el.appendChild(w); }
         changed[x.k] = 1;
@@ -998,11 +1006,15 @@
     }
 
     // ---- finished file, changes ----
-    function finish(toCard) {
-      return (ready ? ask('look').then(function () { return inStep(3); }, function () {}).then(function () { return ask('flush'); }).catch(function () {}) : Promise.resolve()).then(function () { return new Promise(function (ok) { setTimeout(ok, 500); }); }).then(A.saveNow).then(function () { return ready ? ask('pages', { ids: $$('section.sec[data-wp]', page).map(function (s) { return META.wp[s.dataset.wp]; }).filter(Boolean) }).catch(function () { return {}; }) : {}; }).then(function (pg) { return A.api('POST', jobUrl(toCard ? '/card' : '/finished'), { values: valuesNow(), groups: groupsNow(), pages: pg || {} }, !toCard); });
+    function finish(toCard, again1) {
+      return (ready ? ask('look').then(function () { return inStep(3); }, function () {}).then(function () { return ask('flush'); }).catch(function () {}) : Promise.resolve()).then(function () { return new Promise(function (ok) { setTimeout(ok, 500); }); }).then(A.saveNow).then(function () { return ready ? ask('pages', { ids: $$('section.sec[data-wp]', page).map(function (s) { return META.wp[s.dataset.wp]; }).filter(Boolean) }).catch(function () { return {}; }) : {}; }).then(function (pg) { return A.api('POST', jobUrl(toCard ? '/card' : '/finished'), { values: valuesNow(), groups: groupsNow(), pages: pg || {}, using: ready ? using : '' }, !toCard); }).catch(function (e) {
+        // the editor lost touch with its copy: a new one takes what the page has, and then once more
+        if (again1 || !on || !/not finished saving/.test(e.message)) throw e;
+        return open(true).then(function () { return new Promise(function (ok) { var c = 0, t = setInterval(function () { if ((ready && !next && !syncing && !behind()) || ++c > 160 || !on) { clearInterval(t); ok(); } }, 250); }); }).then(function () { return finish(toCard, true); });
+      });
     }
     function changes() {
-      return A.api('POST', jobUrl('/save'), {}).then(function (m) {
+      return A.api('POST', jobUrl('/save'), { using: ready ? using : '' }).then(function (m) {
         var W = { CHANGED: 'Changed', ADDED: 'Added', REMOVED: 'Removed', FORMAT: 'Formatting', STYLE: 'Style or numbering', PICTURE: 'Picture', LINKED: 'Linked detail', CONFLICT: 'Needs a look', WARN: 'Note' };
         var l = (m.log || []).slice().reverse();
         return { ok: m.ok, html: l.length ? '<ul class="ww-log">' + l.map(function (x) { return '<li class="' + esc(x[0]) + '"><b>' + (W[x[0]] || esc(x[0])) + '</b> <small>' + new Date(x[3] * 1000).toLocaleString('en-AU') + '</small>' + (x[0] === 'CHANGED' || x[0] === 'CONFLICT' ? '<del>' + esc(x[1]) + '</del><ins>' + esc(x[2]) + '</ins>' : '<span>' + esc(x[1]) + '</span>') + '</li>'; }).join('') + '</ul>' : '<p class="st-sub">Nothing has been changed in the Word file yet.</p>' };

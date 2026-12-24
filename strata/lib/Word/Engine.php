@@ -1796,7 +1796,7 @@ class Engine {
      * @param array{0:float,1:float,2:float,3:float} $crop left, top, right, bottom, each 0 to 1
      * @param list<array> $labels marks in picture pixels
      */
-    public static function figure(Docx $m, Docx $tpl, string $pid, string $bytes, string $ext, int $w0, int $h0, array $crop, array $labels, array &$log): bool {
+    public static function figure(Docx $m, Docx $tpl, string $pid, string $bytes, string $ext, int $w0, int $h0, array $crop, array $labels, array &$log, bool $page = false): bool {
         $part = 'word/document.xml';
         $find = static fn (Docx $d) => array_values(array_filter(Docx::all($d->xml($part), 'p'), static fn ($x) => Docx::pid($x) === $pid && !Docx::up($x, 'Fallback', Docx::MC)))[0] ?? null;
         $p = $find($m);
@@ -1938,7 +1938,7 @@ class Engine {
         $col = ((int)Docx::val(Docx::kid($sec, 'pgSz'), 'w') - (int)Docx::val($mar, 'left') - (int)Docx::val($mar, 'right')) * 635;
         if ($wide) {
             // a drawing takes the whole page; a picture in the text the room the template gives its own figures
-            $text = str_starts_with($pid, '00F0');
+            $text = str_starts_with($pid, '00F0') && !$page;
             $cx = $text ? min($col, 5040000) : $col;
             $cy = $cx * $ch / $cw;
             $tall = $text ? 3780000 : $tall;
@@ -2233,8 +2233,8 @@ class Engine {
     /**
      * Pictures put into the text in Strata: each gets a line for the picture and a caption line below it, made like the
      * template's own figure. Lines of pictures that were taken out again go.
-     * @param list<array{0:string,1:string,2:string,3:string}> $want ids of the picture's line, of its caption ('' for none), of
-     *        the line before it, and the caption's words  @param string[] $had ids placed here before
+     * @param list<array{0:string,1:string,2:string,3:string,4?:string}> $want ids of the picture's line, of its caption ('' for none), of
+     *        the line before it, the caption's words, and 'drawing' for one that takes a page of its own  @param string[] $had ids placed here before
      * @return string[] ids that are in the file now
      */
     public static function textPics(Docx $m, Docx $tpl, array $want, array $had): array {
@@ -2272,8 +2272,13 @@ class Engine {
                 }
                 $n = Docx::mk($doc->documentElement, 'p');
                 $pp = Docx::mk($n, 'pPr');
-                $pp->appendChild(Docx::mk($pp, 'keepNext'));
-                $pp->appendChild(Docx::mk($pp, 'spacing', ['before' => '120', 'after' => '120']));
+                if (($w[4] ?? '') === 'drawing') {
+                    $pp->appendChild(Docx::mk($pp, 'pageBreakBefore'));
+                    $pp->appendChild(Docx::mk($pp, 'spacing', ['before' => '0', 'after' => '0']));
+                } else {
+                    $pp->appendChild(Docx::mk($pp, 'keepNext'));
+                    $pp->appendChild(Docx::mk($pp, 'spacing', ['before' => '120', 'after' => '120']));
+                }
                 $pp->appendChild(Docx::mk($pp, 'jc', ['val' => 'center']));
                 $n->appendChild($pp);
                 Docx::setPid($n, $pic);
@@ -2362,6 +2367,65 @@ class Engine {
         }
         $blip->setAttributeNS(Docx::R, 'r:embed', $d->addPicture('word/document.xml', $out, 'jpg'));
         $d->touch('word/document.xml');
+    }
+
+    /**
+     * The template's photo table shows a sample photograph, of another building. It never belongs in a report: frames without a
+     * photograph get a plain grey picture that says so. For the finished file,
+     * rows at the end with neither a photograph nor a caption go. One in between stays: the report refers to photographs by number.
+     */
+    public static function samples(Docx $m, Docx $tpl, bool $final = false): void {
+        $part = 'word/document.xml';
+        $rows = static function (Docx $d): array {
+            $o = [];
+            foreach (Docx::all($d->body(), 'tbl') as $t) {
+                $l = Docx::kids($t, 'tr');
+                foreach ($l as $i => $tr) {
+                    if ($i && preg_match('/SEQ\s+Photo\b/i', implode('', array_map(static fn ($n) => $n->textContent, Docx::all($tr, 'instrText')))) === 1) {
+                        $o[] = [$l[$i - 1], $tr];
+                    }
+                }
+            }
+            return $o;
+        };
+        $bytes = static function (Docx $d, \DOMElement $b) use ($part): string {
+            $n = $d->target($part, $b->getAttributeNS(Docx::R, 'embed'));
+            return $n === null ? '' : sha1($d->raw[$n] ?? '');
+        };
+        $grey = (string)@file_get_contents(__DIR__ . '/../../img/no-photo.jpg');
+        $old = ['' => 1];
+        foreach ($rows($tpl) as [$a]) {
+            foreach (Docx::all($a, 'blip', Docx::A) as $b) {
+                $old[$bytes($tpl, $b)] = 1;
+            }
+        }
+        $L = $rows($m);
+        $left = count($L);
+        $used = false;
+        foreach (array_reverse($L) as [$a, $c]) {
+            $pics = Docx::all($a, 'blip', Docx::A);
+            $sum = $pics ? $bytes($m, $pics[0]) : '';
+            $none = !$pics || isset($old[$sum]) || $sum === sha1($grey);
+            if ($final && $none && $left > 1 && !$used && preg_match('/^\s*Photograph\s*\d*\s*:?\s*x{4,}\.?\s*$/i', implode('', array_map(static fn ($t) => $t->textContent, Docx::all($c, 't')))) === 1) {
+                Docx::drop($a);
+                Docx::drop($c);
+                $left--;
+                $m->touch($part);
+                continue;
+            }
+            $used = true;
+            foreach ($grey !== '' && isset($old[$sum]) ? $pics : [] as $b) {
+                $b->setAttributeNS(Docx::R, 'r:embed', $m->addPicture($part, $grey, 'jpg'));
+                $b->removeAttributeNS(Docx::R, 'link');
+                foreach (Docx::kids($b) as $x) {
+                    Docx::drop($x);
+                }
+                foreach ($b->parentNode instanceof \DOMElement ? Docx::kids($b->parentNode, 'srcRect', Docx::A) : [] as $x) {
+                    Docx::drop($x);
+                }
+                $m->touch($part);
+            }
+        }
     }
 
     public static function hasPicture(Docx $m, string $pid): bool {

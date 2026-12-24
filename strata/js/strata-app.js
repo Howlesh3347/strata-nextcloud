@@ -809,6 +809,7 @@
         s.className = 'v ' + (f.c || 'g'); s.removeAttribute('data-std');
       }
     });
+    $$('.sec .ed', page).forEach(function (d) { if (bareLines(d)) movedIn[d.dataset.k] = d; }); // written before 9.12
     applyTitles();
 
     // remember what the AI's values were, so that only a value the AI changes later is ever replaced
@@ -886,6 +887,7 @@
       }
     });
 
+    matchParts();
     drawRail();
     showParts();
     if (activeKey && caretAt) putCaret($('.ed[data-k="' + activeKey + '"]', page), caretAt);
@@ -904,18 +906,35 @@
   function icon(n) { return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + IC[n] + '</svg>'; }
   function partMode(id) { var st = (CUR_JOB && CUR_JOB.state) || {}; return (st.off || []).indexOf(id) < 0 ? 'on' : (st.keep || []).indexOf(id) >= 0 ? 'hide' : 'del'; }
   /* 'on' shown, 'hide' hidden in Simplified View only, 'del' taken out of the Word report as well */
+  /* the appendix with the reviewed documents belongs to Document Review: without the one the other is an empty heading */
+  function withPart(id) {
+    var by = function (re) { return $$('section.sec', pageEl).filter(function (s) { var h = $('.hd', s); return h && re.test((h.textContent || '').replace(/Copy section.*$/, '').replace(/\s+/g, ' ').trim()); })[0]; };
+    var a = by(/^(\d+\.?\s*)?Document Review$/i), c = by(/^APPENDIX\s*[A-Z]\s*REVIEWED DOC/i);
+    return a && c && a !== c ? { rev: a.dataset.id, app: c.dataset.id, mate: id === a.dataset.id ? c.dataset.id : '' } : null;
+  }
   function setPart(id, mode) {
-    if (!CUR_JOB || partMode(id) === mode) return;
+    if (!CUR_JOB || partMode(id) === mode) return '';
     pushUndo(true);
+    var w = withPart(id), st = CUR_JOB.state, also = '';
+    if (w && id === w.app) { if (mode === 'on' && partMode(w.rev) === 'del') st.revapp = 1; else delete st.revapp; }
+    if (w && w.mate && mode !== 'hide' && partMode(w.mate) !== mode && partMode(w.mate) !== 'hide') { also = w.mate; delete st.revapp; }
+    putPart(id, mode); if (also) putPart(also, mode);
+    showParts(); updateCounts(); scheduleSave(); return also;
+  }
+  /* jobs where only the section was taken out (older ones, or by the assistant) */
+  function matchParts() {
+    var w = withPart(''); if (!w || !CUR_JOB || CUR_JOB.state.revapp || partMode(w.rev) !== 'del' || partMode(w.app) !== 'on') return;
+    putPart(w.app, 'del'); scheduleSave();
+  }
+  function putPart(id, mode) {
     var st = CUR_JOB.state, set = function (k, on) { var l = Array.isArray(st[k]) ? st[k] : (st[k] = []), i = l.indexOf(id); if (on && i < 0) l.push(id); else if (!on && i >= 0) l.splice(i, 1); };
     set('off', mode !== 'on'); set('keep', mode === 'hide');
-    showParts(); updateCounts(); scheduleSave();
   }
   function partBtns(id) {
     var w = document.createElement('span'); w.className = 'pt'; w.setAttribute('data-gen', '1'); w.contentEditable = 'false';
     w.innerHTML = '<button type="button" class="pt-eye"></button><button type="button" class="pt-bin"></button>'; w.dataset.part = id;
     $('.pt-eye', w).addEventListener('click', function (e) { e.stopPropagation(); setPart(id, partMode(id) === 'hide' ? 'on' : 'hide'); });
-    $('.pt-bin', w).addEventListener('click', function (e) { e.stopPropagation(); var d = partMode(id) === 'del'; setPart(id, d ? 'on' : 'del'); toast(d ? 'Back in the report' : 'Taken out of the Word report. The same button puts it back.'); });
+    $('.pt-bin', w).addEventListener('click', function (e) { e.stopPropagation(); var d = partMode(id) === 'del'; var also = setPart(id, d ? 'on' : 'del'); toast(d ? 'Back in the report' + (also ? ', with its appendix' : '') : also ? 'Taken out of the Word report, with the appendix of reviewed documents. The same button puts both back.' : 'Taken out of the Word report. The same button puts it back.'); });
     return w;
   }
   function showParts() {
@@ -1381,9 +1400,24 @@
       }
     }
   }
+  /* Every line of the report is a paragraph with a kind. After a heading the browser starts a bare block instead: that one becomes
+     a line like the ones that follow it, or it would never reach Word */
+  function bareLines(ed) {
+    var n = 0; Array.from(ed.childNodes).forEach(function (d) {
+      if (d.nodeType === 3 ? !d.nodeValue.trim() : d.tagName !== 'DIV' || d.dataset.gen || d.className || $('table,p,figure', d)) return;
+      var q = window.getSelection(), has = q && q.anchorNode && (d === q.anchorNode || d.contains(q.anchorNode)), node = has && q.anchorNode, off = has && q.anchorOffset, p = document.createElement('p'), nx = d.nextElementSibling;
+      while (nx && nx.tagName !== 'P') nx = nx.nextElementSibling;
+      var c = nx && /\b(n|n2|u)\b/.exec(nx.className); p.className = c ? c[1] : hasKind(ed, 'n2') && /^(obs|review)$/.test(ed.dataset.k) ? 'n2' : hasKind(ed, 'n') ? 'n' : 'u';
+      d.before(p); if (d.nodeType === 3) p.appendChild(d); else { while (d.firstChild) p.appendChild(d.firstChild); d.remove(); } n++;
+      if (has) { var r = document.createRange(); r.setStart(node === d && d.nodeType !== 3 ? p : node, off); r.collapse(true); q.removeAllRanges(); q.addRange(r); }
+    });
+    return n;
+  }
   pageEl.addEventListener('input', function (e) {
     var ed = e.target.closest && e.target.closest('.ed[data-k]');
     if (!ed || !CUR_JOB) return;
+    if (ed.dataset.k !== 'cover') bareLines(ed);
+    if (e.inputType === 'insertParagraph') { var np = caretEl(); np = np && np.closest('p.sb'); if (np && !cleanText(np.textContent)) np.className = hasKind(ed, 'n') ? 'n' : 'u'; } // a subheading is one line
     if (FREED === ed) plainFonts(ed);
     if (!e._own) typingStep(e, ed);
     // Sync spanning fields (address, client, project_no, etc.) across all copies in the workspace
@@ -2082,7 +2116,10 @@
     WV.finish(toCard).then(function (r) {
       if (toCard) { toast('Saved on the Deck card: ' + r.name); var id = CUR_JOB.id; api('GET', '/jobs/' + encodeURIComponent(id)).then(function (j) { if (CUR_JOB && CUR_JOB.id === id) { CUR_JOB.docs = j.docs; renderJobDocs(); } }, function () {}); } else saveBlob(r, wordName());
       $('#ws-status').textContent = toCard ? 'On the card' : 'Word file downloaded';
-      var l = WV.apart(); if (l.length) openModal('Check these lines in the Word file', '<p>' + (l.length === 1 ? 'One line' : l.length + ' lines') + ' could not be matched with the Word file. Compare them before you send it:</p><ul>' + l.slice(0, 20).map(function (t) { return '<li>' + esc(t.slice(0, 220)) + '</li>'; }).join('') + '</ul>');
+      var l = WV.apart(), miss = PH ? PH.missing() : [];
+      var gaps = miss.length ? '<p>These pictures are not in the report yet:</p><ul>' + miss.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '';
+      if (!l.length && gaps) openModal('Before you send it', gaps);
+      if (l.length) openModal('Check these lines in the Word file', gaps + '<p>' + (l.length === 1 ? 'One line' : l.length + ' lines') + ' could not be matched with the Word file. Compare them before you send it:</p><ul>' + l.slice(0, 20).map(function (t) { return '<li>' + esc(t.slice(0, 220)) + '</li>'; }).join('') + '</ul>');
     }, function (e) { $('#ws-status').textContent = 'Not finished'; toast(e.message); });
   }
   function showChanges() {

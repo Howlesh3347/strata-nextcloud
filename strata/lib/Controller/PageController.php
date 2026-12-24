@@ -63,7 +63,7 @@ class PageController extends Controller {
                 'isAdmin' => $this->access->isAdmin($uid),
                 'initialJobId' => $jobId ?? '',
                 'standalone' => $standalone,
-                'appVersion' => '9.11.0',
+                'appVersion' => '9.12.0',
                 'word' => $word !== '',
                 'wordUrl' => $word,
                 'initialCardId' => (string)(int)$this->request->getParam('card', '0'),

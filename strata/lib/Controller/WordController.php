@@ -98,14 +98,14 @@ class WordController extends Controller {
     }
 
     #[NoAdminRequired]
-    public function open(string $jobId, array $spans = [], array $values = [], array $groups = [], array $off = [], bool $fresh = false): Response {
-        return $this->run($jobId, fn ($j, $uid) => $this->word->open($j, $spans, array_filter($values, 'is_string'), array_filter($groups, 'is_array'), array_map('strval', $off), $fresh, $uid, $this->access->displayName($uid), $this->title($j)));
+    public function open(string $jobId, array $spans = [], array $values = [], array $groups = [], array $off = [], bool $fresh = false, string $using = ''): Response {
+        return $this->run($jobId, fn ($j, $uid) => $this->word->open($j, $spans, array_filter($values, 'is_string'), array_filter($groups, 'is_array'), array_map('strval', $off), $fresh, $uid, $this->access->displayName($uid), $this->title($j), $using));
     }
 
     #[NoAdminRequired]
-    public function save(string $jobId): Response {
-        return $this->run($jobId, function ($j) use ($jobId) {
-            $ok = $this->word->settle($jobId, $j['slot_id']);
+    public function save(string $jobId, string $using = ''): Response {
+        return $this->run($jobId, function ($j) use ($jobId, $using) {
+            $ok = $this->word->settle($jobId, $j['slot_id'], $using);
             return ['ok' => $ok] + $this->word->state($jobId, $j['slot_id']);
         });
     }
@@ -146,9 +146,9 @@ class WordController extends Controller {
     }
 
     #[NoAdminRequired]
-    public function finished(string $jobId, array $values = [], array $groups = [], array $pages = []): Response {
-        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages) {
-            if (!$this->word->settle($jobId, $j['slot_id'])) {
+    public function finished(string $jobId, array $values = [], array $groups = [], array $pages = [], string $using = ''): Response {
+        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages, $using) {
+            if (!$this->word->settle($jobId, $j['slot_id'], $using)) {
                 throw new \RuntimeException('The editor has not finished saving. Try again in a few seconds.');
             }
             return new DataDownloadResponse($this->word->finished($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages), $this->title($j) . '.docx', self::TYPE);
@@ -156,12 +156,12 @@ class WordController extends Controller {
     }
 
     #[NoAdminRequired]
-    public function toCard(string $jobId, array $values = [], array $groups = [], array $pages = []): Response {
-        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages) {
+    public function toCard(string $jobId, array $values = [], array $groups = [], array $pages = [], string $using = ''): Response {
+        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages, $using) {
             if (empty($j['card_id'])) {
                 throw new \InvalidArgumentException('This job is not linked to a Deck card.');
             }
-            if (!$this->word->settle($jobId, $j['slot_id'])) {
+            if (!$this->word->settle($jobId, $j['slot_id'], $using)) {
                 throw new \RuntimeException('The editor has not finished saving. Try again in a few seconds.');
             }
             $f = $this->deck->add((int)$j['card_id'], $this->title($j) . '.docx', $this->word->finished($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages));

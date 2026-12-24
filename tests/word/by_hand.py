@@ -64,7 +64,11 @@ class Person:
     def download(s):
         s.g.click('#ws-export-btn'); s.g.wait_for_timeout(200)
         with s.g.expect_download(timeout=150000) as d: s.g.click('#m-exp-word')
-        f = os.path.join(T, 'out.docx'); d.value.save_as(f); return Docx(f)
+        f = os.path.join(T, 'out.docx'); d.value.save_as(f)
+        # what the download says afterwards (pictures still missing, lines that differ) is kept in note, and closed
+        until(s.g, "document.querySelector('#ws-status').textContent==='Word file downloaded'"); s.g.wait_for_timeout(250); s.note = s.g.evaluate("document.querySelector('#st-modal').hidden?'':document.querySelector('#st-modal').innerText")
+        if s.note: s.g.keyboard.press('Escape'); s.g.wait_for_timeout(200)
+        return Docx(f)
 
 class Docx:
     def __init__(s, f):

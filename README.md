@@ -48,6 +48,7 @@ python3 tests/api/mcp.py
 python3 tests/word/by_hand.py
 python3 tests/word/everyday.py
 python3 tests/word/photos.py
+python3 tests/word/appendices.py
 php tests/word/engine.php your-template.docx
 ```
 

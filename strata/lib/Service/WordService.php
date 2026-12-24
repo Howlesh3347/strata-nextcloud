@@ -19,7 +19,7 @@ class WordService {
     private const KEEP_VIEWS = 172800;
     private const KEEP_VIEWS_LONG = 3600;
     /** Change this whenever strata-editor-plugin changes: browsers and Cloudflare keep a copy per address. */
-    private const LINK_VERSION = '9.11.0-s6';
+    private const LINK_VERSION = '9.12.0-s3';
 
     public function __construct(
         private IDBConnection $db,
@@ -361,11 +361,12 @@ class WordService {
                 $d['figq'][$id] = $quick . $sig;
                 continue;
             }
-            if (Engine::figure($m, $tpl, (string)$pid, $img[0], $img[1], $iw, $ih, $crop, $labels, $log)) {
+            if (Engine::figure($m, $tpl, (string)$pid, $img[0], $img[1], $iw, $ih, $crop, $labels, $log, !empty($st['draw']))) {
                 $d['figs'][$id] = $sig;
                 $d['figq'][$id] = $quick . $sig;
             }
         }
+        Engine::samples($m, $tpl);
         if (!$m->changed()) {
             return $master;
         }
@@ -423,18 +424,37 @@ class WordService {
     }
 
     /** Ask the editor to hand over anything typed so far, and wait until it is in the Word file. */
-    public function settle(string $jobId, string $slot): bool {
-        $r = $this->row($jobId, $slot);
-        $key = $r['data']['key'] ?? null;
-        if (!$key) {
-            return true;
+    public function settle(string $jobId, string $slot, string $using = ''): bool {
+        $d = $this->row($jobId, $slot)['data'] ?? [];
+        $key = $d['key'] ?? null;
+        if ($using !== '' && !isset($d['views'][$using])) {
+            return false;
         }
+        // the window says which copy it works in: that one has to answer, also when a newer one was made and never used
+        $ok = $using === '' || $this->settleCopy($jobId, $slot, $using, true);
+        if ($key && $key !== $using) {
+            $ok = $this->settleCopy($jobId, $slot, $key, false) && $ok;
+            if ($using !== '' && !$this->live($key) && $this->live($using)) {
+                $this->locked($jobId, function () use ($jobId, $slot, $key, $using) {
+                    $d = $this->row($jobId, $slot)['data'];
+                    if (($d['key'] ?? '') === $key && isset($d['views'][$using])) {
+                        $d['key'] = $using;
+                        $this->save($jobId, $slot, $d);
+                    }
+                });
+            }
+        }
+        return $ok;
+    }
+
+    /** @param bool $open a window has it open, so the editor has to know it */
+    private function settleCopy(string $jobId, string $slot, string $key, bool $open): bool {
         // an earlier save may still be on its way, so ask until the editor says there is nothing left to save
         for ($round = 0; $round < 3; $round++) {
             $before = $this->row($jobId, $slot)['data']['views'][$key]['n'] ?? 0;
             $res = $this->command(['c' => 'forcesave', 'key' => $key]);
             if (($res['error'] ?? 1) !== 0) {
-                return in_array($res['error'] ?? 1, [1, 4], true);
+                return ($res['error'] ?? 1) === 4 || (!$open && ($res['error'] ?? 1) === 1);
             }
             for ($i = 0; ($this->row($jobId, $slot)['data']['views'][$key]['n'] ?? 0) <= $before; $i++) {
                 if ($i > ($round ? 12 : 100)) {
@@ -452,7 +472,7 @@ class WordService {
      * @param array $spans where the coloured values sit
      * @param string[] $off sections left out
      */
-    public function open(array $job, array $spans, array $values, array $groups, array $off, bool $fresh, string $uid, string $name, string $title): array {
+    public function open(array $job, array $spans, array $values, array $groups, array $off, bool $fresh, string $uid, string $name, string $title, string $using = ''): array {
         $jobId = $job['id'];
         $slot = $job['slot_id'];
         $r = $this->row($jobId, $slot);
@@ -465,12 +485,12 @@ class WordService {
             $joined = true;
         } else {
             if ($key) {
-                $this->settle($jobId, $slot);
+                $this->settle($jobId, $slot, $using);
                 if (!$fresh) {
                     $this->handedOver($jobId, $slot, $key);
                 }
             }
-            $key = $this->locked($jobId, function () use ($job, $jobId, $slot, $spans, $values, $groups, $off) {
+            $key = $this->locked($jobId, function () use ($job, $jobId, $slot, $spans, $values, $groups, $off, $using) {
                 $d = $this->row($jobId, $slot)['data'];
                 $master = $this->storage->getWord($jobId, self::f($slot, 'master'));
                 if ($master === null) {
@@ -489,7 +509,7 @@ class WordService {
                 rsort($times);
                 $old = min(time() - self::KEEP_VIEWS_LONG, $times[2] ?? 0);
                 foreach ($d['views'] as $k => $v) {
-                    if (($v['t'] ?? 0) < time() - self::KEEP_VIEWS || ($v['t'] ?? 0) < $old) {
+                    if ((string)$k !== $using && (($v['t'] ?? 0) < time() - self::KEEP_VIEWS || ($v['t'] ?? 0) < $old)) {
                         $this->storage->deleteWord($jobId, self::f($slot, 'view-' . $k));
                         $this->storage->deleteWord($jobId, self::f($slot, 'base-' . $k));
                         unset($d['views'][$k]);
@@ -722,11 +742,13 @@ class WordService {
             }
             $d = Docx::load($new);
             $this->crisp($job, $r['data'], $d);
+            $tpl = Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot));
+            Engine::samples($d, $tpl, true);
             Engine::leaveOut($d, $r['data']['marks'], $off);
             Engine::contents($d, array_filter($pages, 'is_int'));
             Engine::figureNumbers($d);
             $opts = $job['state']['opt'] ?? $job['fill']['opt'] ?? [];
-            Engine::specks($d, Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot)), array_filter($r['data']['spans'] ?? [], 'is_array'), is_array($opts) ? array_filter($opts, 'is_string') : [], array_map('strval', $groups['marked'] ?? []), array_map('strval', $groups['picked'] ?? []), true);
+            Engine::specks($d, $tpl, array_filter($r['data']['spans'] ?? [], 'is_array'), is_array($opts) ? array_filter($opts, 'is_string') : [], array_map('strval', $groups['marked'] ?? []), array_map('strval', $groups['picked'] ?? []), true);
             Engine::dates($d, (string)($groups['today'][0] ?? ''));
             $d->sweep();
             return $d->bytes();

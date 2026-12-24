@@ -5,7 +5,7 @@ $displayName = (string)($_['displayName'] ?? $uid);
 $isAdmin = !empty($_['isAdmin']);
 $initialJobId = (string)($_['initialJobId'] ?? '');
 $standalone = !empty($_['standalone']);
-$appVersion = (string)($_['appVersion'] ?? '9.11.0');
+$appVersion = (string)($_['appVersion'] ?? '9.12.0');
 ?>
 <div id="strata-root"
      class="strata-shell<?php echo $standalone ? ' strata-standalone' : ''; ?>"
@@ -230,7 +230,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.11.0');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values (green = sure, orange = check, red = missing) and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. The picture button beside a line puts a picture with a caption in the text.</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
@@ -263,7 +263,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.11.0');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. The picture button beside a line puts a picture with a caption in the text.</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
@@ -295,7 +295,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.11.0');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. The picture button beside a line puts a picture with a caption in the text.</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>
@@ -333,7 +333,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.11.0');
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
               <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
-              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. The picture button beside a line puts a picture with a caption in the text.</p>
+              <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Then click <strong>Export ▾ → Download Word file (.docx)</strong>. Yellow is left only on what is not decided yet.</p>
             </div>

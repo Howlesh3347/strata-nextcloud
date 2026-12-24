@@ -1,4 +1,4 @@
-# The Nextcloud apps, part by part (v9.11.0)
+# The Nextcloud apps, part by part (v9.12.0)
 
 For whoever changes the apps. Installing is in the README.
 
@@ -33,7 +33,7 @@ For whoever changes the apps. Installing is in the README.
 | `lib/Controller/McpController.php` | The Analysis Module connection (MCP) |
 
 ### 1.3 What a job remembers (`state`)
-`off` + `keep`: a part in both is hidden on the page only; in `off` alone it is taken out of Word. `opt`: versions picked. `fig`: pictures, crops and marks, saved one by one. Keys are `fig1`, `fig2`, `w<number>` (a line of the template) or a paragraph id (added photo rows start with `00F0`). `wb`, `wv`, `wl`, `wf`, `wkey`: what both layers looked like when they last agreed. `ttl`: headings chosen or typed. `ai`: counts changes from outside.
+`off` + `keep`: a part in both is hidden on the page only; in `off` alone it is taken out of Word. `opt`: versions picked. `fig`: pictures, crops and marks, saved one by one. Keys are `fig1`, `fig2`, `w<number>` (a line of the template) or a paragraph id (added photo rows start with `00F0`). `wb`, `wv`, `wl`, `wf`, `wkey`: what both layers looked like when they last agreed. `ttl`: headings chosen or typed. `revapp`: the appendix of reviewed documents was put back by hand although Document Review is out (`withPart`, `matchParts`). `ai`: counts changes from outside.
 
 Undo (`strata-app.js`): one list of snapshots with the page, the values and the state. Typing in one line is one step. Changes from colleagues and from Word are worked into the older snapshots (`rebase`), so undo never takes back somebody else's work.
 
@@ -43,6 +43,8 @@ Line classes on the page: `n n2 n3` numbered, `u` plain, `bl` bullet, `al` with 
 
 ### 1.4 Pictures: light and good
 Pictures are kept twice: 1,100 pixels for the page and the editor, up to 2,600 for the report. The download puts the good copy in (`Engine::crisp`): cut to the part that shows, 300 dots per inch, JPG. A photograph always fills the height of its row (5,670 twips in the template) and never changes it. Captions are held at two lines, measured in Segoe UI at the width of the cell.
+
+Drawings: the first one stands in the template's own place (`w<number>`), further ones are lines of their own (`00F0…`) with `draw: 1` in `state.fig`; the server starts each on a new page (`textPics`, `figure`). `Engine::samples` swaps the template's sample photograph for `img/no-photo.jpg` and, in the finished file, takes out unused rows at the end.
 
 ### 1.5 Fresh copies of the Word file
 Wording goes into the open file at once. Pictures, marks, photo rows and parts taken out need a fresh copy: it loads out of sight behind the one in use (`mountNext`), waits until nobody is typing, takes over the last words, the cursor and the scroll position (`here`, `there` in the plugin) and then changes places.
@@ -64,6 +66,8 @@ Wording goes into the open file at once. Pictures, marks, photo rows and parts t
 - The template's yellow means "decide this". It goes once something is decided, and stays on the rest.
 - In the editor's copy only: trailing blanks in the header are cut and photo rows are a hair lower, so pages fall where they do in Word.
 - Change `LINK_VERSION` in `WordService.php` whenever the plugin changes; browsers keep the old one otherwise.
+- The server's `key` is the newest copy, not always the one a window works in. Every save, download and fresh copy says which one that is (`using`), and that one has to answer (`settle`).
+- Enter after a heading makes the browser start a bare block. `bareLines` turns it into a line with a kind; anything else in a section never reaches Word.
 - A line taken out on the page is remembered (`dels`) for as long as the job is open. A fresh copy made just before would otherwise bring it back.
 - A new line in Word takes the look of its neighbour, bold and italics included. `own` clears that first.
 - New points take the list of the template's points (`styleOfList`), or they count 1.1 in section 7.
@@ -82,6 +86,7 @@ Never against the live site.
 | Test | Covers | Run |
 |---|---|---|
 | `tests/word/everyday.py` | 47 checks of a normal working day: undo, pasting, lists, looks reaching Word, pictures in the text, choices, addresses, search, emails | same as below |
+| `tests/word/appendices.py` | 31 checks: unused photo slots, one and several drawings, Appendix C with Document Review, up to the downloaded file | same as below |
 | `tests/word/photos.py` | 30 checks of the photographs and observations window, up to the downloaded file, and that Word stays usable while a picture changes | same as below |
 | `tests/word/by_hand.py` | 32 checks with mouse, keyboard and clipboard: early typing, values, pasting, closing right after typing, pictures, rows, contents list, last pages, two people | `STRATA_URL STRATA_USER STRATA_PASS` (and `…USER2`, `…PASS2`) |
 | `tests/api/mcp.py` | 33 checks of the Analysis Module connection and of saving at the same moment | same |
