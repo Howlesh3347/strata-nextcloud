@@ -875,3 +875,24 @@ html.ob-open { overflow: hidden; }
 #st-modal .rv li b { margin-right: 6px; }
 #st-modal .rv li small { display: block; margin-top: 2px; color: var(--mut); }
 #st-modal h3 { margin: 14px 0 4px; font-size: 16px; color: inherit; } #st-modal h4 { margin: 10px 0 2px; font-size: 13px; color: var(--mut); font-weight: 600; }
+
+/* ---- who else is in this job, and the state of the connection ---- */
+#strata-root .ws-status.bad { color: #ffb84d; font-weight: 600; }
+#strata-root.st-light .ws-status.bad { color: #9a5b00; }
+.ws-people { display: flex; margin-right: 6px; }
+.ws-people[hidden] { display: none; }
+.ws-people span { width: 26px; height: 26px; margin-left: -6px; border-radius: 50%; display: grid; place-items: center; font: 600 11px/1 system-ui, sans-serif; color: #1b1400; background: #f0b429; box-shadow: 0 0 0 2px var(--bg, #14171a); cursor: default; }
+#st-net { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 9000; max-width: min(720px, calc(100vw - 32px)); padding: 10px 16px; border-radius: 8px; font: 500 14px/1.45 system-ui, sans-serif; color: #1b1400; background: #f0b429; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+#st-net[hidden] { display: none; }
+#st-modal .lost { margin: 10px 0 6px; padding: 8px 12px; border-left: 3px solid #f0b429; background: rgba(240, 180, 41, .1); white-space: pre-wrap; }
+
+#st-obs .og-it { position: relative; }
+#st-obs .og-half { position: absolute; left: 6px; bottom: 6px; padding: 2px 6px; border-radius: 4px; font: 600 11px/1.3 system-ui, sans-serif; color: #1b1400; background: #f0b429; }
+#st-modal li.go { cursor: pointer; border-radius: 4px; }
+#st-modal li.go:hover, #st-modal li.go:focus-visible { background: rgba(240, 180, 41, .14); outline: none; }
+#page .sec[data-id="s-app-c"] .ed:empty { min-height: 0; padding: 0; }
+.st-tbl tbody tr:hover, .st-tbl tbody tr:hover td { background: rgba(127, 140, 150, .16) !important; color: inherit !important; }
+.st-struct-ed p, .st-struct-ed h3, .st-struct-ed div { width: auto !important; max-width: none !important; float: none !important; }
+/* in a tab of its own Strata has the whole window: Nextcloud's bar would lie over the buttons */
+body:has(.strata-shell.strata-standalone) { --header-height: 0px; }
+body:has(.strata-shell.strata-standalone) #header { display: none !important; }

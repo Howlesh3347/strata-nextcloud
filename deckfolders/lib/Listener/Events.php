@@ -41,6 +41,9 @@ class Events implements IEventListener {
 			} elseif ($event instanceof NodeCreatedEvent || $event instanceof NodeWrittenEvent) {
 				$this->sync->fileArrived($event->getNode());
 			} elseif ($event instanceof NodeRenamedEvent || $event instanceof NodeCopiedEvent) {
+				if ($event instanceof NodeRenamedEvent) {
+					$this->sync->fileLeft($event->getTarget());
+				}
 				$this->sync->fileArrived($event->getTarget());
 			}
 		} catch (\Throwable $e) {

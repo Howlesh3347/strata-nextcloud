@@ -96,7 +96,7 @@
       var out = [], seen = {}, d = X.parseFromString(dec.decode(by['word/document.xml']), 'text/xml');
       Array.from(d.getElementsByTagName('*')).forEach(function (e) {
         var id = e.localName === 'blip' ? e.getAttribute('r:embed') : e.localName === 'imagedata' ? e.getAttribute('r:id') : null, p = id && rel[id];
-        if (!p || seen[p] || !by[p] || !PIC.test(p)) return; seen[p] = 1;
+        if (!p || seen[p] || !by[p]) return; seen[p] = 1; if (!PIC.test(p)) { if (/\.(emf|wmf|hei[cf]|tiff?)$/i.test(p) && by[p].length > 20000) LOST.push(name + ', a picture as ' + p.split('.').pop().toUpperCase()); return; }
         out.push({ file: new Blob([by[p]], { type: mime(p) }), name: name.replace(/\.docx$/i, '') + ', picture ' + (out.length + 1) });
       });
       return out;
@@ -104,8 +104,9 @@
   }
   /* pictures as large as a photograph */
   function large(list) {
-    return list.reduce(function (P, x) { return P.then(function (o) { return createImageBitmap(x.file).then(function (b) { var ar = b.width / b.height; if (b.width >= 240 && b.height >= 180 && ar < 5 && ar > 0.2) o.push(x); b.close(); return o; }, function () { return o; }); }); }, Promise.resolve([]));
+    return list.reduce(function (P, x) { return P.then(function (o) { return createImageBitmap(x.file).then(function (b) { var ar = b.width / b.height; if (b.width >= 240 && b.height >= 180 && ar < 5 && ar > 0.2) o.push(x); b.close(); return o; }, function () { LOST.push(x.name); return o; }); }); }, Promise.resolve([]));
   }
+  var LOST = []; // pictures that were in there but cannot be read by a browser
 
   // ---- email ----
   function bin(s) { var u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; }
@@ -167,12 +168,12 @@
           return page.render({ canvasContext: x, viewport: w }).promise.then(function () { page.cleanup(); return new Promise(function (ok) { c.toBlob(ok, type, 0.85); }); });
         });
       }
-      var out = [], n = 0, short = name.replace(/\.pdf$/i, ''), last = Math.min(doc.numPages, 80);
+      var out = [], n = 0, short = name.replace(/\.pdf$/i, ''), last = doc.numPages;
       function next() {
         if (n >= last) return Promise.resolve(); var no = ++n; say(name + ', page ' + no + ' of ' + last);
         return draw(no, 360, 'image/jpeg').then(function (b) { out.push({ name: short + ', page ' + no, page: true, thumb: b, get: function () { return draw(no, 2600, 'image/png').then(function (p) { return new File([p], short + ', page ' + no + '.png', { type: 'image/png' }); }); } }); }).then(next);
       }
-      return next().then(function () { return last > 40 ? [] : fromPdf(blob, name, say); }).then(function (l) { return { items: last <= 3 ? out.concat(pics(l)) : pics(l).concat(out), close: function () { doc.destroy(); } }; });
+      return next().then(function () { return fromPdf(blob, name, say); }).then(function (l) { return { items: last <= 3 ? out.concat(pics(l)) : pics(l).concat(out), close: function () { doc.destroy(); } }; });
     }, function (e) { throw new Error('“' + name + '” could not be read' + (e && e.name === 'PasswordException' ? ': it has a password' : '')); });
   }
   function get(blob, name, say, mail) {
@@ -184,5 +185,7 @@
     if (k === 'pic') { var one = [{ file: blob, name: name }]; return mail ? large(one) : Promise.resolve(one); }
     return Promise.reject(new Error('Photographs cannot be taken out of “' + name + '”. Use a PDF, a Word file, an email or pictures.'));
   }
-  global.StrataExtract = { mail: mail, get: get, sheets: sheets, kind: kind, setBase: function (b) { base = b; } };
+  /* the names of what could not be read since the last time this was asked */
+  function lost() { var l = LOST; LOST = []; return l; }
+  global.StrataExtract = { lost: lost, mail: mail, get: get, sheets: sheets, kind: kind, setBase: function (b) { base = b; } };
 })(window);

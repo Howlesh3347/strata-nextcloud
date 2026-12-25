@@ -4,7 +4,7 @@
 	<name>Deck Folders</name>
 	<summary>Saves each Deck board and card as a real folder</summary>
 	<description>Pick a folder for a Deck board. Every card gets its own subfolder holding its attachments and description. Files dropped into a card's folder show up on the card.</description>
-	<version>1.0.1</version>
+	<version>1.1.0</version>
 	<licence>agpl</licence>
 	<author>Strata</author>
 	<namespace>DeckFolders</namespace>

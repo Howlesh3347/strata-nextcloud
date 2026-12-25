@@ -322,6 +322,21 @@ class Sync {
 		}
 	}
 
+	/** Somebody moved a file out of a card's folder: it is not on that card any more, and must not be copied back into it. */
+	public function fileLeft(Node $node): void {
+		if ($this->busy || !$node instanceof File) {
+			return;
+		}
+		foreach ($this->store->sharesOf($node->getId()) as [$shareId, $cardId]) {
+			$card = $this->store->card($cardId);
+			if ($card === null || $node->getParentId() === $card['folder_id']) {
+				continue;
+			}
+			$share = Server::get(\OCA\Deck\Sharing\DeckShareProvider::class)->getShareById((string)$shareId);
+			$this->quietly(fn () => $this->shares->deleteShare($share));
+		}
+	}
+
 	/** An attachment was taken off a card in Deck: keep the file, but out of the card's own folder. */
 	public function attachmentRemoved(IShare $share): void {
 		if ($this->busy) {

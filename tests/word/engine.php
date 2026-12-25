@@ -75,5 +75,9 @@ if ($tb) {
     $rows = Docx::kids($tb, 'tr'); foreach (Docx::all($rows[3], 'p') as $p) foreach (Docx::kids($p) as $k) if ($k->localName !== 'pPr') Docx::drop($k);
     Engine::photoRows($m, [$want[2], $want[0], $want[1]]); $got = array_values(array_filter(array_map(fn ($r) => trim(implode('', array_map(fn ($t) => $t->textContent, Docx::all($r, 't')))), Docx::kids($tb, 'tr'))));
     $ok('photo rows in page order, number put back', array_map(fn ($g) => preg_replace('/\d+/', '#', $g), $got) === ['Photograph #: Third caption.', 'Photograph #: First caption.', 'Photograph #: Second caption.'] && count(Docx::kids($tb, 'tr')) === 6, implode(' | ', $got));
+    // a caption left behind by an old version goes, one that says something of its own stays
+    foreach (['Third caption.', 'My own words.'] as $w) { $l = Docx::kids($tb, 'tr'); $x = end($l)->cloneNode(true); foreach (Docx::all($x, 'p') as $p) Docx::setPid($p, Docx::newPid()); $ts = Docx::all($x, 't'); $last = end($ts); foreach ($ts as $t) if (!preg_match('/^(Photograph|\d+|\s*)$/', trim($t->textContent))) Docx::setT($t, ''); Docx::setT($last, ': ' . $w); Docx::after($x, end($l)); }
+    Engine::photoRows($m, [$want[2], $want[0], $want[1]]); $got = array_values(array_filter(array_map(fn ($r) => trim(implode('', array_map(fn ($t) => $t->textContent, Docx::all($r, 't')))), Docx::kids($tb, 'tr'))));
+    $ok('a caption without a photograph that repeats another goes, other words stay', array_map(fn ($g) => preg_replace('/\d+/', '#', $g), $got) === ['Photograph #: Third caption.', 'Photograph #: First caption.', 'Photograph #: Second caption.', 'Photograph #: My own words.'], implode(' | ', $got));
 }
 exit($bad ? 1 : 0);

@@ -205,6 +205,16 @@ class Review {
         if (count($hold) > 12) {
             $say('fix', $list(array_column($hold, 0)), count($hold) . ' lines still have the template’s placeholders. The report is not filled in yet.');
         }
+        // the cover is artwork: its words stand in boxes of their own
+        $box = [];
+        foreach (Docx::all($d->body(), 'p') as $p) {
+            if (Docx::up($p, 'txbxContent') && !Docx::up($p, 'Fallback', Docx::MC) && !Docx::all($p, 'txbxContent') && preg_match('/\\bX[A-Z][A-Za-z]{3,}X\\b|\\bChoose (?:one|an item)\\b/i', Para::text($p), $m)) {
+                $box[$m[0]] = true;
+            }
+        }
+        foreach (array_keys($box) as $x) {
+            $say('fix', 'Cover', 'Placeholder left on the cover: “' . $x . '”');
+        }
         $red = $yel = [];
         foreach ($lines as $i => $l) {
             foreach (Docx::all($l['p'], 'r') as $r) {
@@ -422,6 +432,26 @@ class Review {
             $say('look', $list($w), '“' . $x . '” is not this job. Is it meant?');
         }
         usort($o, static fn ($a, $b) => ($a['level'] === 'fix' ? 0 : 1) <=> ($b['level'] === 'fix' ? 0 : 1));
+        // where to go when the engineer clicks on it
+        foreach ($o as $n => $x) {
+            $best = null;
+            foreach ($lines as $i => $l) {
+                if ($at[$i] !== $x['where'] || $l['k'] === 'toc') {
+                    continue;
+                }
+                $head = mb_substr($l['t'], 0, 40);
+                $hit = $head !== '' && str_contains($x['what'], $head);
+                if ($best === null || $hit) {
+                    $best = $l['p'];
+                }
+                if ($hit) {
+                    break;
+                }
+            }
+            if ($best) {
+                $o[$n]['pid'] = Docx::pid($best);
+            }
+        }
         return array_slice($o, 0, 60);
     }
 

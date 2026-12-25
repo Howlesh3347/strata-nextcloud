@@ -5,6 +5,7 @@ namespace OCA\Strata\Service;
 
 use OCA\Strata\Word\Docx;
 use OCA\Strata\Word\Engine;
+use OCA\Strata\Word\Para;
 use OCA\Strata\Word\Review;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Http\Client\IClientService;
@@ -20,7 +21,7 @@ class WordService {
     private const KEEP_VIEWS = 172800;
     private const KEEP_VIEWS_LONG = 3600;
     /** Change this whenever strata-editor-plugin changes: browsers and Cloudflare keep a copy per address. */
-    private const LINK_VERSION = '9.12.0-s3';
+    private const LINK_VERSION = '9.14.0-s4';
 
     public function __construct(
         private IDBConnection $db,
@@ -32,6 +33,11 @@ class WordService {
         private ILockingProvider $locks,
         private LoggerInterface $log,
     ) {
+        // a report with hundreds of photographs needs more room than one request normally gets
+        $m = (string)ini_get('memory_limit');
+        if ($m !== '-1' && \OCP\Util::computerFileSize($m === '' ? '512M' : $m) < 1024 ** 3) {
+            @ini_set('memory_limit', '1024M');
+        }
     }
 
     // ---- set-up ----
@@ -308,6 +314,9 @@ class WordService {
             if (is_array($groups['pics'] ?? null)) {
                 $d['pics'] = Engine::textPics($m, $tpl, array_filter($groups['pics'], 'is_array'), $d['pics'] ?? []);
             }
+        }
+        if (trim($values['rev'] ?? '') !== '') {
+            Engine::revision($m, trim($values['rev']));
         }
         Engine::figureNumbers($m);
         $opts = $job['state']['opt'] ?? $job['fill']['opt'] ?? [];
@@ -673,7 +682,7 @@ class WordService {
                 }
             }
             try {
-                $r = Engine::patch($master, $base, $edited, $goneIds, Engine::front($mdoc, $d['marks']));
+                $r = Engine::patch($master, $base, $edited, $goneIds, Engine::front($mdoc, $d['marks']), ($d['key'] ?? $key) === $key);
             } catch (\Throwable $e) {
                 // never lose typing: keep the editor's copy so it can be recovered
                 $this->storage->putWord($jobId, self::f($slot, 'unsaved-' . $key), $edited);
@@ -732,9 +741,9 @@ class WordService {
     }
 
     /** @param string[] $off sections to take out for good in this copy */
-    public function finished(array $job, array $off, array $values = [], array $groups = [], array $pages = []): string {
+    public function finished(array $job, array $off, array $values = [], array $groups = [], array $pages = [], array $lines = []): string {
         [$jobId, $slot] = [$job['id'], $job['slot_id']];
-        return $this->locked($jobId, function () use ($job, $jobId, $slot, $off, $values, $groups, $pages) {
+        return $this->locked($jobId, function () use ($job, $jobId, $slot, $off, $values, $groups, $pages, $lines) {
             $r = $this->row($jobId, $slot);
             $master = $r ? $this->storage->getWord($jobId, self::f($slot, 'master')) : null;
             if ($master === null) {
@@ -749,6 +758,17 @@ class WordService {
                 $this->save($jobId, $slot, $r['data']);
             }
             $d = Docx::load($new);
+            if ($lines) {
+                // the last check before a report leaves: every line says what it says on the screen
+                $plain = static fn (string $t): string => (string)preg_replace('/[^\p{L}\p{N}]+/u', '', $t);
+                foreach (Docx::all($d->body(), 'p') as $p) {
+                    $want = $lines[Docx::pid($p)] ?? null;
+                    if (is_string($want) && Docx::all($p, 'instrText') === [] && Docx::all($p, 'fldSimple') === [] && $plain(Para::text($p)) !== $plain($want)) {
+                        $this->log->warning('Strata: a line of ' . $jobId . ' was not in step at download');
+                        throw new \RuntimeException('The Word file is not in step with the page yet. Try again in a few seconds.');
+                    }
+                }
+            }
             $this->crisp($job, $r['data'], $d);
             $tpl = Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot));
             Engine::samples($d, $tpl, true);
@@ -770,7 +790,7 @@ class WordService {
      * @param array|null $given what an open window sends along; without one the last download's is used
      * @return array{text:string,facts:array,checks:array,notes:string[],bytes:string}
      */
-    public function review(array $job, array $off, array $values = [], ?array $groups = null, ?array $pages = null): array {
+    public function review(array $job, array $off, array $values = [], ?array $groups = null, ?array $pages = null, array $lines = []): array {
         $r = $this->row($job['id'], $job['slot_id']);
         if (!$r) {
             throw new \InvalidArgumentException('This job has no Word file yet. Open it once in Strata.');
@@ -783,7 +803,7 @@ class WordService {
         }
         $last = $r['data']['last'] ?? [];
         $groups ??= ['today' => [date('Y-m-d')]] + (is_array($last['groups'] ?? null) ? $last['groups'] : []);
-        $bytes = $this->finished($job, $off, $values ?: array_filter($f, static fn ($v) => trim($v) !== '' && !preg_match('/^X\w+X$/', $v)), $groups, $pages ?? $last['pages'] ?? []);
+        $bytes = $this->finished($job, $off, $values ?: array_filter($f, static fn ($v) => trim($v) !== '' && !preg_match('/^X\w+X$/', $v)), $groups, $pages ?? $last['pages'] ?? [], $lines);
         $d = Docx::load($bytes);
         $lines = Review::lines($d);
         $firm = $this->jobs->jobTemplate($job['id'], $job['slot_id'])['firm'] ?? [];

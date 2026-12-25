@@ -468,7 +468,7 @@
       if (why) throw new Error(why);
 
       var parts = Object.keys(ctx.xml).filter(function (n) { return /^word\/(document|header\d*|footer\d*)\.xml$/.test(n); });
-      var touched = new Set();
+      var touched = new Set(), had1 = {}; // a line keeps its name, also when the file is made again from the template
 
       HI = !master;
       var outer = {}, wpPid = {};
@@ -530,7 +530,7 @@
         }
         var rr = pr ? slots(pr).filter(function (s) { return s.r && !s.sdt; })[0] : null, rPr = rr ? kid(rr.r, 'rPr') : null;
         hubRuns(hubEl).forEach(function (seg) { np.appendChild(newRun(doc, rPr, seg.t, seg.f)); });
-        if (master) { var id = newPid(); np.setAttributeNS(W14, 'w14:paraId', id); hubEl.setAttribute('data-pid', id); }
+        if (master) { var id = hubEl.getAttribute('data-pid'); if (!/^[1-7][0-9A-F]{7}$|^0[1-9A-F][0-9A-F]{6}$|^00F0[0-9A-F]{4}$/.test(id || '') || had1[id]) id = newPid(); had1[id] = 1; np.setAttributeNS(W14, 'w14:paraId', id); hubEl.setAttribute('data-pid', id); }
         if (afterEl && afterEl.parentNode) afterEl.parentNode.insertBefore(np, afterEl.nextSibling);
         else body.insertBefore(np, kid(body, 'sectPr'));
         rep.added++;

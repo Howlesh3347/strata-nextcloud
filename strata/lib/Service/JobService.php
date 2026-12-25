@@ -16,7 +16,7 @@ class JobService {
     /** @var string[] what was left out of the last patch, and why */
     public array $notes = [];
 
-    public function __construct(IDBConnection $db, StorageService $storage, AccessService $access, DeckService $deck, private ILockingProvider $locks) {
+    public function __construct(IDBConnection $db, StorageService $storage, AccessService $access, DeckService $deck, private ILockingProvider $locks, private Together $together) {
         $this->deck = $deck;
         $this->db = $db;
         $this->storage = $storage;
@@ -300,7 +300,13 @@ class JobService {
         if ($addr !== '') {
             $fields = ['address' => ['v' => $addr, 'c' => 'g']];
         }
-        if (trim($projectNo) !== '') {
+        $firm = $this->getTemplate($slot)['firm'] ?? [];
+        $pre = is_array($firm) ? trim((string)($firm['prefix'] ?? '')) : '';
+        $projectNo = trim($projectNo);
+        if ($pre !== '' && stripos($projectNo, $pre) === 0 && strlen($projectNo) > strlen($pre)) {
+            $projectNo = ltrim(substr($projectNo, strlen($pre)), " -\u{2013}"); // the template writes the firm's letters itself
+        }
+        if ($projectNo !== '') {
             $fields = (array)$fields + ['project_no' => ['v' => trim($projectNo), 'c' => 'g']];
         }
         $fill = [
@@ -425,7 +431,7 @@ class JobService {
         $address = $job['address'];
         $slotId = $job['slot_id'];
 
-        if (isset($payload['address']) && is_string($payload['address'])) {
+        if (isset($payload['address']) && is_string($payload['address']) && !(is_array($state['rv'] ?? null) && !empty($payload['win']) && isset($payload['had'], $state['rv']['f:address']) && (int)$state['rv']['f:address'][0] > (int)$payload['had'] && $state['rv']['f:address'][1] !== $payload['win'])) {
             $newAddr = trim($payload['address']);
             $prevAddr = $address;
             $address = $newAddr;
@@ -443,18 +449,36 @@ class JobService {
         if (isset($payload['slot_id']) && is_string($payload['slot_id']) && trim($payload['slot_id']) !== '') {
             $slotId = trim($payload['slot_id']);
         }
-        // wording that came to this window from Word (`was` = the text it had before): left out when somebody saved that part since
+        // Every piece remembers the version it was last changed in, and by which window. A window says which version it knows:
+        // what somebody else changed after that never gets older words over it. The window is told, and puts both together.
+        $rv = is_array($state['rv'] ?? null) ? $state['rv'] : [];
+        $win = isset($payload['win']) && is_string($payload['win']) ? mb_substr($payload['win'], 0, 40) : '';
+        $had = $win !== '' && isset($payload['had']) ? (int)$payload['had'] : PHP_INT_MAX;
+        $newVer = $job['version'] + 1;
+        $seq = $win !== '' && isset($payload['seq']) ? (int)$payload['seq'] : 0;
+        $late = static function (string $k) use (&$rv, $had, $win, $seq): bool {
+            $r = $rv[$k] ?? null;
+            // also: something this same window sent earlier, held up on the way, and now arriving after its newer words
+            return is_array($r) && ($r[1] !== $win ? (int)$r[0] > $had : $win !== '' && $seq > 0 && (int)($r[2] ?? 0) > $seq);
+        };
+        $mark = static function (string $k) use (&$rv, $newVer, $win, $seq): void {
+            $rv[$k] = $seq ? [$newVer, $win, $seq] : [$newVer, $win];
+        };
         $stale = [];
-        foreach (is_array($payload['was'] ?? null) ? $payload['was'] : [] as $k => $w) {
-            if (is_string($w) && PatchGuard::clean($w) !== (string)($blocks[$this->normalizeBlockKey((string)$k)] ?? '')) {
-                $stale[] = (string)$k;
-            }
-        }
+        $staleF = [];
         if (isset($payload['state']) && is_array($payload['state'])) {
             $in = $payload['state'];
-            unset($in['check']); // findings come from the assistant only: a window may still hold older ones
-            if ($stale) {
-                unset($in['wb'], $in['wl'], $in['wv'], $in['wf']); // what goes with that wording
+            unset($in['check'], $in['rv']); // findings come from the assistant only: a window may still hold older ones
+            $wasS = is_array($payload['wasS'] ?? null) ? $payload['wasS'] : [];
+            foreach ($in as $k => $v) {
+                $k = (string)$k;
+                if ($k === 'fig' || in_array($k, ['wb', 'wv', 'wl', 'wf', 'wkey', 'wd'], true)) {
+                    continue;
+                }
+                if ($late('s:' . $k)) {
+                    $in[$k] = Together::merge($wasS[$k] ?? null, $v, $state[$k] ?? null);
+                }
+                $mark('s:' . $k);
             }
             if (isset($in['fig']) && is_array($in['fig'])) {
                 // one picture at a time, so two people adding pictures keep each other's
@@ -472,12 +496,27 @@ class JobService {
         }
         if (isset($payload['blocks']) && is_array($payload['blocks'])) {
             foreach ($payload['blocks'] as $k => $html) {
-                if (is_string($html) && !in_array((string)$k, $stale, true)) {
-                    $blocks[$this->normalizeBlockKey((string)$k)] = PatchGuard::clean($html);
+                if (!is_string($html)) {
+                    continue;
                 }
+                $nk = $this->normalizeBlockKey((string)$k);
+                if ($late('b:' . $nk)) {
+                    $stale[] = $nk;
+                    continue;
+                }
+                $blocks[$nk] = PatchGuard::clean($html);
+                $mark('b:' . $nk);
             }
         }
         if (isset($payload['fill']) && is_array($payload['fill'])) {
+            foreach (is_array($payload['fill']['f'] ?? null) ? $payload['fill']['f'] : [] as $k => $v) {
+                if ($late('f:' . $k) && ($fill['f'][$k]['v'] ?? null) !== ($v['v'] ?? null)) {
+                    $staleF[] = (string)$k;
+                    unset($payload['fill']['f'][$k]);
+                } else {
+                    $mark('f:' . $k);
+                }
+            }
             $fill = $this->mergeFill($fill, $payload['fill']);
             if (!empty($payload['fill']['f']['address']['v']) && is_string($payload['fill']['f']['address']['v'])) {
                 $fa = trim($payload['fill']['f']['address']['v']);
@@ -504,6 +543,16 @@ class JobService {
                 [$p, $this->notes] = PatchGuard::check($p, ...$this->places($jobId, $slotId));
             }
             $fill = $this->mergeFill($fill, $p);
+            foreach (['f' => 'f:', 'blocks' => 'b:'] as $part => $pre) {
+                foreach (is_array($p[$part] ?? null) ? array_keys($p[$part]) : [] as $k) {
+                    $mark($pre . ($part === 'blocks' ? $this->normalizeBlockKey((string)$k) : $k));
+                }
+            }
+            foreach (['off' => ['off', 'keep'], 'open' => ['off', 'keep'], 'opt' => ['opt'], 'state' => ['off', 'keep', 'opt']] as $part => $ks) {
+                foreach (isset($p[$part]) ? $ks : [] as $k) {
+                    $mark('s:' . $k);
+                }
+            }
             // open windows watch this to know that the change came from outside and still has to reach the Word file
             if (array_diff(array_keys($p), ['check', 'tag', 't', 'version', 'hub', 'slot'])) {
                 $state['ai'] = (int)($state['ai'] ?? 0) + 1;
@@ -564,7 +613,7 @@ class JobService {
             }
         }
 
-        $newVer = $job['version'] + 1;
+        $state['rv'] = $rv ?: new \stdClass();
         $now = time();
         $updatedBy = !empty($payload['updated_by']) && is_string($payload['updated_by']) ? trim($payload['updated_by']) : $actor;
 
@@ -582,7 +631,7 @@ class JobService {
         $qb->executeStatement();
 
         $out = $this->getJob($jobId);
-        return $out !== null && $stale ? $out + ['stale' => $stale] : $out;
+        return $out !== null && ($stale || $staleF) ? $out + ['stale' => $stale, 'staleF' => $staleF] : $out;
     }
 
     private function normalizeBlockKey(string $k): string {
@@ -609,6 +658,7 @@ class JobService {
     }
 
     public function deleteJob(string $jobId): bool {
+        $this->together->forget($jobId);
         $this->storage->deleteJobFolder($jobId);
         $dqb = $this->db->getQueryBuilder();
         $dqb->delete('strata_docs')->where($dqb->expr()->eq('job_id', $dqb->createNamedParameter($jobId)));

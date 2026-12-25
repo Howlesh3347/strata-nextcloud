@@ -1,4 +1,4 @@
-# The Nextcloud apps, part by part (v9.13.0)
+# The Nextcloud apps, part by part (v9.14.0)
 
 For whoever changes the apps. Installing is in the README.
 
@@ -20,6 +20,7 @@ For whoever changes the apps. Installing is in the README.
 | File | Does |
 |---|---|
 | `js/strata-app.js` | Jobs, the page, saving, hover cards, choices, figures with crop and marks, pasting, admin pages |
+| `js/strata-sync.js` | Puts two versions of a job together: sections line by line (`section`), settings (`value`), and keeps on this computer what is not saved yet |
 | `js/strata-photos.js` | Pictures put in by hand: figures and the drawing; the photo appendix as the page shows it, its rows |
 | `js/strata-obs.js` | The photographs and observations window: sources, gallery, large photograph with zoom and marks, observations, captions; writes the result into the report and reads changes back |
 | `js/strata-extract.js` | Whole pages (`sheets`) and readable emails (`mail`); photographs out of PDF, Word, email and zip files, in reading order, in the browser. The PDF reader (pdf.js, Apache 2.0) is in `js/vendor/` |
@@ -30,6 +31,7 @@ For whoever changes the apps. Installing is in the README.
 | `lib/Word/Review.php` | Reads the finished report line by line with its numbers and finds what needs no judgement |
 | `lib/Service/WordService.php` | Opens and saves editor sessions, brings the master up to date, makes the finished file |
 | `lib/Service/JobService.php` | Jobs. One change at a time per job (lock), so the page, a colleague and the AI never overwrite each other |
+| `lib/Service/Together.php` | Who has a job open, which window looks after the Word file, and the server's half of putting settings together |
 | `lib/Service/PatchGuard.php` | Checks what the Analysis Module sends and lists what was left out |
 | `lib/Controller/McpController.php` | The Analysis Module connection (MCP) |
 
@@ -42,6 +44,19 @@ Line classes on the page: `n n2 n3` numbered, `u` plain, `bl` bullet, `al` with 
 
 `pho`: the photographs and observations window. `ph` is the gallery (`img` the good copy, `lo` the light one, both in the job's `sources`), `docs` the documents already read, `list` the headings (`h`) and observations (`c` the caption, `p` its photographs with `crop`, marks `m` and an `own` caption), `view` the zoom of gallery photographs. A line in the report belongs to an entry of `list` through `data-ob`, a photo row through `pl` in `state.fig`.
 
+### 1.3a Who is right (from 9.14.0)
+**Page and Word.** While Simplified View is in front, the page always wins: `pass()` in `strata-wordview.js` only ever writes to Word. Word counts while Word View is in front; `hide()` takes the last look and only then changes sides. A line that Word loses is put in again. `wd` remembers lines that were taken out, so an older copy cannot bring them back.
+
+**One window has the Word file.** Every window reports to `GET /jobs/{id}/version?win=…&at=…&front=…&do=…` (table `strata_seen`), every 4 seconds alone and every 1.3 with company. The answer says who else is there (`people`), whether this window has the Word file (`lead`) and whether another one asks for it (`ask`). `do=want` asks, `give` hands over, `bye` leaves. `front` 1 is Word View (nobody gets it then), 2 is a finished file being made (the others wait). A window that is silent for 14 seconds has lost it. All other windows run without an editor.
+
+**Saving.** Each piece (`b:` section, `f:` value, `s:` setting) remembers in `state.rv` the version it changed in and by which window. A window sends the version it knows (`had`), its name (`win`) and a running number (`seq`). A piece somebody else changed since then is not overwritten: it comes back in `stale` or `staleF`, the window fetches the job (`pull`), puts base, own and theirs together (`absorb`) and saves again. An answer older than the window's own last save (`TOPV`) is not used. Lines get their id the moment they are made (`giveIds`), or the same line would have two names in two windows.
+
+**Typing is never blocked by an update.** An update waits for a pause of a second, at most a few seconds, and puts the cursor back by line and by the words around it (`caretIn`, `putCaret`, `moved1`). The line somebody else types in is marked by a style sheet of its own (`hold`), so nothing of it is ever saved in the text.
+
+**No connection.** `api()` marks such errors with `off`. `lineDown` keeps the unsaved pieces with their base in localStorage and tries again with longer pauses; `lineUp` lets Word start from a fresh copy. `bringBack` works leftovers of a closed window into the job.
+
+**Safety net.** While page and Word say different things and nothing is on its way, everything is sent once more, then Word gets a fresh copy, for as long as it takes. A download sends along what every line says; `finished()` refuses when the file says something else, and the window starts from a fresh copy.
+
 ### 1.4 Pictures: light and good
 Pictures are kept twice: 1,100 pixels for the page and the editor, up to 2,600 for the report. The download puts the good copy in (`Engine::crisp`): cut to the part that shows, 300 dots per inch, JPG. A photograph always fills the height of its row (5,670 twips in the template) and never changes it. Captions are held at two lines, measured in Segoe UI at the width of the cell.
 
@@ -51,9 +66,12 @@ Drawings: the first one stands in the template's own place (`w<number>`), furthe
 Wording goes into the open file at once. Pictures, marks, photo rows and parts taken out need a fresh copy: it loads out of sight behind the one in use (`mountNext`), waits until nobody is typing, takes over the last words, the cursor and the scroll position (`here`, `there` in the plugin) and then changes places.
 
 ### 1.6 Rules that were learned the hard way
+- Something two windows can both make from the same facts (an observation's line, a photo row) gets an id that follows from the facts (`lineId`, `rowId`). With ids made up at random it would be there twice, or each window would remove the other's.
 - A line with a number that Word counts itself (photo captions) is only ever reworded. Written anew, the number stands there twice.
 - Before a download, lines in tables have to agree as well. New photo rows are copies of the row above and carry its caption until then; that is why captions also travel with the rows.
-- Wording that reaches a window through Word is an echo of somebody else's change. It is saved with the text it was based on (`was`), and the server leaves it out (`stale` in the answer) when that part was saved by somebody else in the meantime.
+- An older copy of the Word file can hand in its changes late. Only the copy in use may win over what stands in the master (`Engine::patch`, `$wins`).
+- New lines are modelled on a line of the same kind as it was before this save, not on what that line has just become.
+- Two windows that both write to one Word file will lose words sooner or later, whatever the merging. That is why there is one.
 - The editor takes the keyboard while it opens. The frame gets the permission `focus-without-user-activation 'none'` before it goes into the page; set later it has no effect. Browsers without it fall back to handing the keyboard back.
 - Word squeezes the spaces of justified lines. The page does too (`word-spacing`), so that lines end at nearly the same words.
 - In the editor's copy yellow is darker, because white letters on yellow cannot be read when the editor is set to dark. Coloured values have no yellow there at all.
@@ -70,7 +88,7 @@ Wording goes into the open file at once. Pictures, marks, photo rows and parts t
 - A photo row made like the first one must not keep `pageBreakBefore`: Word obeys it in every row, LibreOffice and ONLYOFFICE do not show it. What only Microsoft Word shows has to be checked in the file itself.
 - The server's `key` is the newest copy, not always the one a window works in. Every save, download and fresh copy says which one that is (`using`), and that one has to answer (`settle`).
 - Enter after a heading makes the browser start a bare block. `bareLines` turns it into a line with a kind; anything else in a section never reaches Word.
-- A line taken out on the page is remembered (`dels`) for as long as the job is open. A fresh copy made just before would otherwise bring it back.
+- A line taken out on the page is remembered (`dels`, and `state.wd` with the job). A fresh copy made just before would otherwise bring it back.
 - A new line in Word takes the look of its neighbour, bold and italics included. `own` clears that first.
 - New points take the list of the template's points (`styleOfList`), or they count 1.1 in section 7.
 - Numbers of figures may be a `fldSimple` in the template. It is a result, never wording.
@@ -87,11 +105,15 @@ Never against the live site.
 
 | Test | Covers | Run |
 |---|---|---|
+| `tests/word/together.py` | Bad internet, a window closed with unsaved work, several people typing at once, handing over the Word file, the Analysis Module writing meanwhile, a deleted job. `ROUNDS` and `PEOPLE` say how long and with how many | same as below |
+| `tests/unit/sync_test.py` | How two versions of a job are put together, in a browser but without a server | nothing |
+| `tests/word/one_person.py` | 38 checks of what went wrong for one person in ten real reports | same as below |
+| `tests/word/pictures.py` | Pictures moved, cut and pasted, Appendix C, two people with photographs, two downloads at once | same as below |
 | `tests/word/everyday.py` | 47 checks of a normal working day: undo, pasting, lists, looks reaching Word, pictures in the text, choices, addresses, search, emails | same as below |
 | `tests/word/appendices.py` | 31 checks: unused photo slots, one and several drawings, Appendix C with Document Review, up to the downloaded file | same as below |
 | `tests/word/review.py` | 21 checks: two photographs on a page, the automatic checks, the assistant's tool with page pictures, findings shown in Strata | same as below |
 | `tests/word/photos.py` | 30 checks of the photographs and observations window, up to the downloaded file, and that Word stays usable while a picture changes | same as below |
-| `tests/word/by_hand.py` | 32 checks with mouse, keyboard and clipboard: early typing, values, pasting, closing right after typing, pictures, rows, contents list, last pages, two people | `STRATA_URL STRATA_USER STRATA_PASS` (and `…USER2`, `…PASS2`) |
+| `tests/word/by_hand.py` | 33 checks with mouse, keyboard and clipboard: early typing, values, pasting, closing right after typing, pictures, rows, contents list, last pages, two people | `STRATA_URL STRATA_USER STRATA_PASS` (and `…USER2`, `…PASS2`) |
 | `tests/api/mcp.py` | 33 checks of the Analysis Module connection and of saving at the same moment | same |
 | `tests/word/engine.php` | The .docx engine on its own, without a browser | `php engine.php template.docx` |
 | `tests/card_picker_test.py` | Jobs from Deck cards | see its head |

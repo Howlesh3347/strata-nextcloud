@@ -106,6 +106,25 @@ class Engine {
                 $next = $next->nextSibling;
             }
             $endsSec = !$isSec && $next && isset($heads[spl_object_id($next)]);
+            $stay = [];
+            // the contents list finds the next part by a bookmark that stands at the end of this one: it stays
+            for ($k = count($els) - 1; $next && $k >= 0 && !(Docx::is($els[$k], 'tbl') || (Docx::is($els[$k], 'p') && trim(Para::text($els[$k])) !== '')); $k--) {
+                $own = $els[$k]->localName === 'bookmarkStart' ? [$els[$k]] : Docx::all($els[$k], 'bookmarkStart');
+                foreach ($own as $b) {
+                    if (!str_starts_with(Docx::val($b, 'name'), '_Toc')) {
+                        continue;
+                    }
+                    $next->parentNode->insertBefore($b, $next);
+                    $stay[] = $b;
+                    foreach (Docx::all($d->body(), 'bookmarkEnd') as $z) {
+                        if (Docx::val($z, 'id') === Docx::val($b, 'id')) {
+                            $next->parentNode->insertBefore($z, $next);
+                            $stay[] = $z;
+                        }
+                    }
+                }
+            }
+            $els = array_values(array_filter($els, static fn ($e) => !in_array($e, $stay, true)));
             foreach ($els as $e) {
                 if (!$e->parentNode) {
                     continue;
@@ -1051,7 +1070,7 @@ class Engine {
      * @param string[] $front ids of the cover pages: their words may change there, their layout and pictures may not
      * @return array{touched:bool,bytes:string,edit:string,log:list<array{0:string,1:string,2:string}>,spans:array}
      */
-    public static function patch(string $masterBytes, string $baseBytes, string $editBytes, array $gone = [], array $front = []): array {
+    public static function patch(string $masterBytes, string $baseBytes, string $editBytes, array $gone = [], array $front = [], bool $wins = true): array {
         $m = Docx::load($masterBytes);
         $b = Docx::load($baseBytes);
         $e = Docx::load($editBytes);
@@ -1118,7 +1137,8 @@ class Engine {
                         $cur = Para::text($p);
                         if ($cur !== $old && $cur !== $new) {
                             // the master moved on since this copy was made (someone saved from another window): keep both
-                            $cand = self::merge3($old, $new, $cur);
+                            // The copy in use is right about every line that was changed in it. An older copy that hands in late is not.
+                            $cand = $wins ? $new : null;
                             if ($cand === null) {
                                 $log[] = ['CONFLICT', $cur, $new];
                                 continue;
@@ -1134,8 +1154,12 @@ class Engine {
                 if (isset($front[$id])) {
                     continue;
                 }
-                self::formatDiff($m, $at[$id], $bs, $es, $old, $new, $log);
                 $esig = self::sigPr(Docx::kid($ep, 'pPr'), $eStyle);
+                if ($esig !== $bSig[$id]) {
+                    // how it looked before: new lines are made after the kind of line it was
+                    $at[$id][0][2] = $at[$id][0][1]->cloneNode(true);
+                }
+                self::formatDiff($m, $at[$id], $bs, $es, $old, $new, $log);
                 if ($esig !== $bSig[$id]) {
                     foreach ($at[$id] as [$mp, $p]) {
                         self::shape($p, Docx::kid($ep, 'pPr'), $esig, $bSig[$id], $mByName, $bNum, $at, $m, $e);
@@ -1383,7 +1407,7 @@ class Engine {
             }
         }
         if ($es['num'] !== $bs['num']) {
-            $src = $es['num'] !== '' && isset($bNum[$es['num']], $at[$bNum[$es['num']]]) ? $at[$bNum[$es['num']]][0][1] : null;
+            $src = $es['num'] !== '' && isset($bNum[$es['num']], $at[$bNum[$es['num']]]) ? $at[$bNum[$es['num']]][0][2] ?? $at[$bNum[$es['num']]][0][1] : null;
             $np = Docx::kid(Docx::kid($src, 'pPr'), 'numPr');
             [$nid, $lvl] = explode('/', $es['num'] . '/0');
             if ($nid === '0') {
@@ -1484,7 +1508,7 @@ class Engine {
                 }
             }
         }
-        $src = $like !== null ? $at[$like][0][1] : ($ref && Docx::is($ref[1], 'p') ? $ref[1] : null);
+        $src = $like !== null ? $at[$like][0][2] ?? $at[$like][0][1] : ($ref && Docx::is($ref[1], 'p') ? $ref[1] : null);
         $near = $src ?? ($ref[1] ?? $m->body());
         $p = Docx::mk($near, 'p');
         Docx::setPid($p, Docx::pid($ep));
@@ -1497,7 +1521,7 @@ class Engine {
             $p->appendChild($pp);
         }
         if ($like === null && $src) {
-            self::shape($p, Docx::kid($ep, 'pPr'), $sig, $bSig[Docx::pid($src)] ?? ['style' => '', 'num' => '', 'jc' => '', 'pageBreakBefore' => '', 'keepNext' => '', 'ind' => '', 'spacing' => ''], $mByName, $bNum, $at, $m, $e);
+            self::shape($p, Docx::kid($ep, 'pPr'), $sig, $bSig[Docx::pid($src)] ?? $at[Docx::pid($src)][0][3] ?? ['style' => '', 'num' => '', 'jc' => '', 'pageBreakBefore' => '', 'keepNext' => '', 'ind' => '', 'spacing' => ''], $mByName, $bNum, $at, $m, $e);
         }
         $rp = null;
         $bf = null;
@@ -1547,7 +1571,7 @@ class Engine {
             $p->appendChild($r);
             $log[] = ['PICTURE', 'New picture', ''];
         }
-        $at[Docx::pid($ep)] = [[$home, $p]];
+        $at[Docx::pid($ep)] = [[$home, $p, null, $sig]];
         $t = Para::str($es);
         if (trim($t) !== '') {
             $log[] = ['ADDED', $t, ''];
@@ -1743,6 +1767,21 @@ class Engine {
             }
         }
         self::linked($m, $ctl, $log);
+    }
+
+    /** The revision letter behind the report number in the cover's artwork. */
+    public static function revision(Docx $m, string $rev): void {
+        foreach (Docx::all($m->body(), 'p') as $p) {
+            if (!Docx::up($p, 'txbxContent') || Docx::all($p, 'txbxContent')) {
+                continue;
+            }
+            $t = Para::text($p);
+            if (!preg_match('/^(.*\\d{3,}.*\\s[-\\x{2013}]\\s*)([A-Z]\\w?)\\s*$/u', $t, $x) || $x[2] === $rev || mb_strlen($t) > 60) {
+                continue;
+            }
+            Para::retype($p, $x[1] . $rev);
+            $m->touch('word/document.xml');
+        }
     }
 
     /**
@@ -2292,6 +2331,18 @@ class Engine {
                 Docx::after($n, $ref);
                 $at[$pic] = $n;
                 $m->touch($part);
+            } elseif (isset($at[$after]) && !Docx::up($at[$after], 'tbl') && $at[$after]->parentNode === $at[$pic]->parentNode) {
+                // moved on the page: words between it and the line it stands behind now, or it stands in front of that line
+                for ($q = $at[$pic]->previousSibling, $between = false; $q && $q !== $at[$after]; $q = $q->previousSibling) {
+                    $between = $between || Docx::is($q, 'tbl') || (Docx::is($q, 'p') && trim(Para::text($q)) !== '');
+                }
+                if (!$q || $between) {
+                    Docx::after($at[$pic], $at[$after]);
+                    if ($c !== '' && isset($at[$c])) {
+                        Docx::after($at[$c], $at[$pic]);
+                    }
+                    $m->touch($part);
+                }
             }
             // a caption that is only words (the file was made from the page just now) gets its number as well
             if ($c !== '' && $cap && (!isset($at[$c]) || !Docx::all($at[$c], 'instrText'))) {
@@ -2594,6 +2645,23 @@ class Engine {
                 $m->touch('word/document.xml');
                 $i++;
             }
+        }
+        // a caption without a photograph that only repeats another caption was left behind by an older version
+        $said = static fn (\DOMElement $r): string => preg_replace('/^Photograph\s*\d*\s*:\s*/u', '', Para::norm(implode('', array_map(static fn ($p) => Para::text($p), Docx::all($r, 'p')))));
+        $real = [];
+        foreach ($keep as $i => $tr) {
+            if ($i % 2) {
+                $real[$said($tr)] = true;
+            }
+        }
+        $before = null;
+        foreach (Docx::kids($tbl, 'tr') as $tr) {
+            if ($before && $caption($tr) && $caption($before) && !in_array($tr, $keep, true) && isset($real[$said($tr)])) {
+                Docx::drop($tr);
+                $m->touch('word/document.xml');
+                continue;
+            }
+            $before = $tr;
         }
         // the photographs start on a page of their own, and a picture stays with its caption. The template does this with
         // empty lines, which only works out when every line has exactly the height it had there

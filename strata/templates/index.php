@@ -5,7 +5,7 @@ $displayName = (string)($_['displayName'] ?? $uid);
 $isAdmin = !empty($_['isAdmin']);
 $initialJobId = (string)($_['initialJobId'] ?? '');
 $standalone = !empty($_['standalone']);
-$appVersion = (string)($_['appVersion'] ?? '9.13.0');
+$appVersion = (string)($_['appVersion'] ?? '9.14.0');
 ?>
 <div id="strata-root"
      class="strata-shell<?php echo $standalone ? ' strata-standalone' : ''; ?>"
@@ -95,6 +95,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.13.0');
           <span id="ws-status" class="ws-status">Ready</span>
         </div>
         <div class="ws-right">
+          <div class="ws-people" id="ws-people" hidden></div>
           <div class="ws-counts" title="Click to jump to next field of this status">
             <button type="button" class="ws-cnt g" id="cnt-g"><i class="dot g"></i><span>0</span></button>
             <button type="button" class="ws-cnt o" id="cnt-o"><i class="dot o"></i><span>0</span></button>
@@ -229,7 +230,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.13.0');
           <div class="st-step-card">
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
-              <p>Check the coloured values (green = sure, orange = check, red = missing) and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
+              <p>Check the coloured values (green = sure, orange = check, red = missing) and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Colleagues can work in the same job: the line somebody is typing in carries their name. Without a connection you can go on working; everything is saved when it is back.</p>
               <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Last step: <strong>Export → Final review</strong>. Strata lists what is left over or missing, and the Analysis Module reads the finished report for logic, photographs and layout when you write <em>final review</em> with the Job ID in the chat.</p>
@@ -263,7 +264,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.13.0');
           <div class="st-step-card">
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
-              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
+              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Colleagues can work in the same job: the line somebody is typing in carries their name. Without a connection you can go on working; everything is saved when it is back.</p>
               <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Last step: <strong>Export → Final review</strong>. Strata lists what is left over or missing, and the Analysis Module reads the finished report for logic, photographs and layout when you write <em>final review</em> with the Job ID in the chat.</p>
@@ -296,7 +297,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.13.0');
           <div class="st-step-card">
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
-              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
+              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Colleagues can work in the same job: the line somebody is typing in carries their name. Without a connection you can go on working; everything is saved when it is back.</p>
               <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Last step: <strong>Export → Final review</strong>. Strata lists what is left over or missing, and the Analysis Module reads the finished report for logic, photographs and layout when you write <em>final review</em> with the Job ID in the chat.</p>
@@ -335,7 +336,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.13.0');
           <div class="st-step-card">
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
-              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file.</p>
+              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Colleagues can work in the same job: the line somebody is typing in carries their name. Without a connection you can go on working; everything is saved when it is back.</p>
               <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Last step: <strong>Export → Final review</strong>. Strata lists what is left over or missing, and the Analysis Module reads the finished report for logic, photographs and layout when you write <em>final review</em> with the Job ID in the chat.</p>

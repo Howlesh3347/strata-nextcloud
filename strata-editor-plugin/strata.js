@@ -15,7 +15,7 @@
       return new Promise(function (ok) {
         window.Asc.scope = window.Asc.scope || {};
         window.Asc.scope.a = args || {};
-        var t = setTimeout(function () { ok({ error: 'timeout' }); }, 20000);
+        var t = setTimeout(function () { ok({ error: 'timeout' }); }, (args && args.ms) || 20000);
         P.callCommand(fn, false, !!recalc, function (r) { clearTimeout(t); ok(r); });
       });
     });
@@ -169,7 +169,7 @@
         if (!s[1]) return;
         var r = Api.CreateRun(); if (look) r.SetTextPr(look);
         fill(r, s[1]);
-        var f = s[3] || ''; if (own && look) { if (look.GetBold()) r.SetBold(false); if (look.GetItalic()) r.SetItalic(false); if (look.GetUnderline()) r.SetUnderline(false); }
+        var f = s[3] || ''; if (own && look) { if (look.GetBold()) r.SetBold(false); if (look.GetItalic()) r.SetItalic(false); if (look.GetUnderline()) r.SetUnderline(false); if (f.indexOf('h') < 0) r.SetHighlight('none'); if (f.indexOf('r') < 0 && !s[0]) r.SetColor(0, 0, 0, true); }
         if (f.indexOf('b') >= 0) r.SetBold(true); if (f.indexOf('i') >= 0) r.SetItalic(true); if (f.indexOf('u') >= 0) r.SetUnderline(true); if (f.indexOf('r') >= 0 && !s[0]) r.SetColor(255, 0, 0, false); if (f.indexOf('h') >= 0) r.SetHighlight('yellow');
         if (s[0]) {
           paint(r, s[2]);
@@ -226,6 +226,7 @@
         var p = at[x.pid];
         if (p && x.was !== undefined && p.GetText(o).replace(/[\r\n]+$/, '') !== x.was) { log.push('moved ' + x.pid); return; }
         if (x.op === 'set' && p) setPara(p, x.segs, x.field);
+        else if (x.op === 'free' && p) x.tags.forEach(function (t) { d.GetContentControlsByTag(t).forEach(function (c) { var q = c.GetParentParagraph && c.GetParentParagraph(); if (q && hex(q.GetParaId()) === x.pid) c.Delete(true); }); });
         else if (x.op === 'title' && p) { var tl = leaves(p, '', []), tt = tl.map(function (q) { return q.t; }).join(''); if (tt.indexOf(x.from) >= 0) edit(tl, tt.replace(x.from, function () { return x.to; })); }
         else if (x.op === 'look' && p) {
           if (x.kind) makeKind(p, x.kind, x.like && at[x.like], x.body && at[x.body]); if (x.restart) again(p, x.restart);
@@ -447,11 +448,18 @@
     if (!shown) { post({ t: 'caret', pid: null }); return; }
     run(CARET).then(function (pid) { post({ t: 'caret', pid: pid || null, top: b.top, bottom: b.bottom, left: b.left, view: vb && { left: vb.left, right: vb.right, top: vb.top, bottom: vb.bottom } }); });
   }
-  var mouse = { x: 0, y: 0 };
+  var mouse = { x: 0, y: 0 }, fore = false; // fore: Word View is in front
   function watch() {
     if (watching) return; watching = true;
     setInterval(function () { if (Date.now() > pausedUntil) look(); }, 900);
     setInterval(caret, 220);
+    // Underneath Simplified View nothing can be typed into the document: the key goes back to the page
+    ['keydown', 'keypress', 'keyup', 'beforeinput', 'textInput', 'input', 'compositionstart', 'compositionupdate', 'compositionend', 'paste', 'cut', 'drop'].forEach(function (n) {
+      ed.addEventListener(n, function (e) {
+        if (fore) return; e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault();
+        if (n === 'keydown' && e.key) post({ t: 'key', key: e.key, ctrl: e.ctrlKey || e.metaKey || e.altKey }); else if (n === 'compositionend' && e.data) Array.from(e.data).forEach(function (c) { post({ t: 'key', key: c, ctrl: false }); });
+      }, true);
+    });
     ed.document.addEventListener('mousemove', function (e) { mouse = { x: e.clientX, y: e.clientY }; point(); }, true);
     ed.document.addEventListener('mouseout', function (e) { if (!e.relatedTarget && over) { over = ''; mouse = { x: -99, y: -99 }; post({ t: 'unhover' }); } }, true);
     ed.document.addEventListener('keydown', function (e) { if (e.key === 'Backspace') backAt = Date.now(); }, true);
@@ -505,9 +513,10 @@
   // ---- requests from the Strata page ----
   var DO = {
     look: function () { return look(true).then(function () { return true; }); },
-    apply: function (a) { pausedUntil = Date.now() + 5000; return run(APPLY, { ops: a.ops }, true).then(function (r) { pausedUntil = 0; save(); return look(true).then(function () { return r; }); }); },
+    apply: function (a) { pausedUntil = Date.now() + 5000; return run(APPLY, { ops: a.ops, ms: a.ms }, true).then(function (r) { pausedUntil = 0; save(); return look(true).then(function () { return r; }); }); },
     pages: function (a) { return run(PAGES, { ids: a.ids }); },
     flush: function () { hand(); return true; },
+    front: function (a) { fore = !!a.on; return true; },
     where: function (a) { return run(WHERE, { ids: a.ids }); },
     go: function (a) {
       return run(GOTO, { id: a.id, pid: a.pid, start: a.start }).then(function (r) {

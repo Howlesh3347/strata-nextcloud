@@ -16,7 +16,7 @@ def plans(name, sizes):
         im = Image.new('RGB', (w, h), 'white'); d = ImageDraw.Draw(im); d.rectangle((40, 40, w - 40, h - 40), outline='black', width=6); d.line((40, 40, w - 40, h - 40), fill=(200, 30 * i, 0), width=8); d.text((80, 80), f'Plan {i + 1}', fill='black'); ims.append(im)
     f = os.path.join(T, name); ims[0].save(f, save_all=True, append_images=ims[1:], resolution=120); return f
 def draw(s): return s.g.evaluate("(()=>{const f=StrataDebug().base.fig;return [...document.querySelectorAll('#page [data-k=app-b] p')].filter(p=>p.querySelector('.wimg')).map(p=>f[p.dataset.wp!=null?'w'+p.dataset.wp:p.dataset.pid]).map(x=>x&&x.name)})()")
-def bar(s): return s.g.evaluate("[...document.querySelectorAll('.drbar')].map(b=>b.innerText.replace(/\\s+/g,' ').trim())")
+def bar(s): return s.g.evaluate("[...document.querySelectorAll('[data-id=s-app-b] .drbar')].map(b=>b.innerText.replace(/\\s+/g,' ').trim())")
 def off(s): return s.g.evaluate("StrataDebug().base.off")
 def media(d, e):
     rel = {r.get('Id'): r.get('Target') for r in etree.fromstring(d.z.read('word/_rels/document.xml.rels'))}
@@ -28,7 +28,7 @@ def big(d): # drawings of an appendix page: position in the file, page break bef
         if x is not None and not any(q.tag == W + 'tbl' for q in p.iterancestors()) and int(x.get('cy')) > 6500000: o.append((p.find(W + 'pPr/' + W + 'pageBreakBefore') is not None, round(int(x.get('cx')) / 36e4, 1), round(int(x.get('cy')) / 36e4, 1)))
     return o
 def add(s, files):
-    g = s.g; g.locator('.dr-add').scroll_into_view_if_needed(); g.click('.dr-add'); g.wait_for_timeout(300)
+    g = s.g; g.locator('[data-id=s-app-b] .dr-add').scroll_into_view_if_needed(); g.click('[data-id=s-app-b] .dr-add'); g.wait_for_timeout(300)
     with g.expect_file_chooser() as f: g.click('.pk-pc')
     f.value.set_files(files)
 
@@ -53,7 +53,7 @@ with sync_playwright() as p:
         g.click('#ws-undo'); g.wait_for_timeout(300); ok('one step back brings both', not {'s-review', 's-app-c'} & set(off(a)), off(a)); a.part('Document Review'); a.part('Appendix C'); a.idle(); g.reload(); until(g, "document.querySelectorAll('#page section.sec').length>3"); a.idle(); ok('Appendix C can stay on its own when it is put back by hand', 's-app-c' not in off(a) and 's-review' in off(a), off(a)); a.part('Appendix C'); a.idle()
         print('--- one drawing'); one = picture('site plan.png', 1800, 1200, '#dde'); add(a, [one]); until(g, "document.querySelectorAll('.pk-card').length===0"); until(g, "document.querySelectorAll('#page [data-k=app-b] .wimg.has').length===1"); a.idle(); ok('one drawing, turned', bar(a) == ['1 drawing Add more drawings'] and g.evaluate("(()=>{const f=StrataDebug().base.fig,k=Object.keys(f).find(k=>f[k].name==='site plan.png');return f[k].h>f[k].w})()"), bar(a))
         d = a.download(); ok('it fills its page in the download, and the placeholder is gone', len(big(d)) == 1 and not any('PutDrawing' in x for x in d.paras()), big(d))
-        print('--- five drawings'); pdf = plans('set of plans.pdf', [(1700, 1200), (1200, 1700), (1700, 1200), (1200, 1700)]); g.click('.dr-add'); g.wait_for_timeout(300)
+        print('--- five drawings'); pdf = plans('set of plans.pdf', [(1700, 1200), (1200, 1700), (1700, 1200), (1200, 1700)]); g.click('[data-id=s-app-b] .dr-add'); g.wait_for_timeout(300)
         with g.expect_file_chooser() as f: g.click('.pk-pc')
         f.value.set_files([pdf]); g.wait_for_selector('.pk-ex .pk-it', timeout=60000); g.wait_for_timeout(500); it = g.locator('.pk-ex .pk-it', has_text='Whole page'); ok('every page of the PDF can be chosen', it.count() == 4, it.count())
         for i in (1, 0, 2, 3): it.nth(i).click(); g.wait_for_timeout(80)

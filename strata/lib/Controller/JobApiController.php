@@ -8,6 +8,7 @@ use OCA\Strata\Service\AccessService;
 use OCA\Strata\Service\JobService;
 use OCA\Strata\Service\StorageService;
 use OCA\Strata\Service\TokenService;
+use OCA\Strata\Service\Together;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -38,7 +39,8 @@ class JobApiController extends Controller {
         JobService $jobs,
         StorageService $storage,
         IURLGenerator $urlGen,
-        IConfig $config
+        IConfig $config,
+        private Together $together,
     ) {
         parent::__construct(Application::APP_ID, $request);
         $this->userSession = $userSession;
@@ -163,9 +165,17 @@ class JobApiController extends Controller {
     #[NoCSRFRequired]
     public function getVersion(string $jobId): JSONResponse {
         if ($this->auth() === null) return $this->unauthorized();
+        $ctx = $this->auth();
         $v = $this->jobs->getVersion($jobId);
         if (!$v) {
             return new JSONResponse(['error' => 'Job not found'], Http::STATUS_NOT_FOUND);
+        }
+        $q = fn (string $n): string => (string)$this->request->getParam($n, '');
+        if ($q('win') !== '') {
+            $v += $this->together->seen($jobId, $ctx['uid'], mb_substr($q('win'), 0, 40), $q('at'), min(2, (int)$q('front')), $q('do'));
+        }
+        if ($q('docs') === '1') {
+            $v['docs'] = sha1((string)json_encode(array_map(static fn ($d) => [$d['id'], $d['filename'], $d['size_bytes']], $this->jobs->listDocs($jobId))));
         }
         return new JSONResponse($v);
     }

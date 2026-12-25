@@ -28,24 +28,29 @@
       ahead = []; lastS = s; lastPh = M.ph.slice(); lastT = Date.now(); lastF = typing ? f : null;
     }
     function undo(redo) {
+      if (closing || win.classList.contains('busy')) { note('One moment, a photograph is still being turned or added'); return; }
       log(); var from = redo ? ahead : past, to = redo ? past : ahead; if (!from.length) { note(redo ? 'Nothing to redo' : 'Nothing to undo'); return; }
       var f = document.activeElement, sl = f && f.classList.contains('oc-cap') && f.closest('[data-s]'); to.push([lastS, lastPh]); var s = from.pop(), v = JSON.parse(s[0]);
       M.list = v[0]; M.view = v[1]; s[1].forEach(function (p) { if (M.ph.indexOf(p) < 0) M.ph.push(p); }); M.ph.sort(function (a, b) { return s[1].indexOf(a) - s[1].indexOf(b); }); lastS = s[0]; lastPh = M.ph.slice(); lastF = null;
-      if (!slot(M.on)) M.on = ''; active(); var k = V && V.k; draw1(); if (V && rec(V.ph)) show(V.ph, k && flat().some(function (q) { return q.x.k === k; }) ? k : ''); if (sl && slot(sl.dataset.s)) drawSlots(sl.dataset.s); $$('.ob-undo', win).forEach(function (o) { o.remove(); }); keep();
+      if (!slot(M.on)) M.on = ''; active(); var k = V && V.k; draw1(); if (V && rec(V.ph)) show(V.ph, k && every().some(function (q) { return q.x.k === k; }) ? k : ''); if (sl && slot(sl.dataset.s)) drawSlots(sl.dataset.s); $$('.ob-undo', win).forEach(function (o) { o.remove(); }); keep();
     }
-    function keep(now) { if (!A.job() || A.job().id !== jobId || !M) return; log(); A.job().state.pho = M; clearTimeout(saveT); saveT = setTimeout(function () { if (A.job() && A.job().id === jobId) A.save(); }, now ? 0 : 900); }
+    function keep(now) { if (!A.job() || A.job().id !== jobId || !M) return; log(); A.job().state.pho = M; clearTimeout(saveT); saveT = setTimeout(function () { saveT = 0; if (A.job() && A.job().id === jobId) A.save(); }, now ? 0 : 900); }
+    /* only the small copy is there: the window was closed before the good one had been sent */
+    function half(p) { return !p.img && !(local[p.id] && local[p.id].full); }
     function rec(pid) { return M.ph.filter(function (x) { return x.id === pid; })[0]; }
     function slot(sid) { return M.list.filter(function (x) { return x.id === sid; })[0]; }
     function points() { return M.list.filter(function (x) { return x.p; }); }
-    function flat() { var o = []; points().forEach(function (s) { s.p.forEach(function (x) { o.push({ s: s, x: x }); }); }); return o; }
-    function numbers() { var by = {}, k = {}; flat().forEach(function (q, i) { (by[q.x.ph] = by[q.x.ph] || []).push(i + 1); k[q.x.k] = i + 1; }); return { ph: by, k: k }; }
+    /* every place a photograph has in an observation. flat: without the ones that only point at a photograph shown before (same) */
+    function every() { var o = [], k = {}; points().forEach(function (s) { s.p.forEach(function (x) { o.push({ s: s, x: x }); }); }); o.forEach(function (q) { if (!q.x.same) k[q.x.k] = 1; }); o.forEach(function (q) { if (q.x.same && !k[q.x.same]) { var was = q.x.same; delete q.x.same; k[q.x.k] = 1; o.forEach(function (z) { if (z.x.same === was) z.x.same = q.x.k; }); } }); return o; }
+    function flat() { return every().filter(function (q) { return !q.x.same; }); }
+    function numbers() { var by = {}, k = {}; flat().forEach(function (q, i) { (by[q.x.ph] = by[q.x.ph] || []).push(i + 1); k[q.x.k] = i + 1; }); every().forEach(function (q) { if (q.x.same) k[q.x.k] = k[q.x.same]; }); return { ph: by, k: k }; }
     function active() { var s = slot(M.on); if (s && s.p) return s; s = points().pop(); if (!s) { s = { id: id(), c: '', p: [] }; M.list.push(s); } M.on = s.id; return s; }
 
     // ---- two lines at most, measured in the report's own letters ----
     var ruler = document.createElement('canvas').getContext('2d');
     function lines(t, no) {
       ruler.font = '400 110px "Segoe UI", Selawik, "Open Sans", Arial, sans-serif'; var sp = ruler.measureText(' ').width, w = 0, n = 1;
-      ('Photograph ' + (no > 99 ? 888 : no > 9 || !no ? 88 : 8) + ': ' + dot(t)).split(' ').forEach(function (x) { var l = ruler.measureText(x).width; if (w && w + sp + l > LINE) { n++; w = l; } else w += (w ? sp : 0) + l; });
+      ('Photograph ' + (no > 99 ? 888 : no > 9 || !no ? 88 : 8) + ': ' + dot(t)).split(' ').forEach(function (x) { var l = ruler.measureText(x).width; if (w && w + sp + l > LINE) { n++; w = l; } else w += (w ? sp : 0) + l; while (w > LINE) { n++; w -= LINE; } });
       return { n: n, left: Math.max(0, Math.floor(((2 - n) * LINE + LINE - w) / ruler.measureText('n').width) - 1) };
     }
     /* Typing stops at the end of the second line. A longer text that is pasted is cut at a word: the pasted words, never
@@ -81,12 +86,12 @@
     }
     function prep(file, name) {
       return createImageBitmap(file, { imageOrientation: 'from-image' }).then(function (b) {
-        return Promise.all([size(b, FULL, 0.88), size(b, LIGHT, 0.8)]).then(function (r) { b.close(); return { full: r[0], lo: r[1] }; });
+        return Promise.all([size(b, b.width / b.height > 2 ? FULL * 2 : FULL, 0.88), size(b, LIGHT, 0.8)]).then(function (r) { b.close(); return { full: r[0], lo: r[1] }; });
       }, function () { throw new Error('“' + name + '” is not a picture the browser can open' + (/\.hei[cf]$/i.test(name) ? '. Save iPhone HEIC photos as JPG first.' : '.')); });
     }
     function url(p) { return (local[p.id] && local[p.id].url) || p.lo || p.img; }
     /* going up: the light ones first, then the originals of photographs in use, then the rest */
-    var queue = [], busy = 0, jobs = {};
+    var queue = [], busy = 0, jobs = {}, down = false;
     function send(p, what) {
       var k = p.id + what; if (jobs[k]) return jobs[k];
       var j = { p: p, what: what }; j.done = new Promise(function (ok, no) { j.ok = ok; j.no = no; }); j.done.catch(function () {}); jobs[k] = j.done; queue.push(j); pump(); return j.done;
@@ -103,33 +108,40 @@
       busy++; var l = local[j.p.id], d = l && l[j.what], job = jobId, mm = M, fd = new FormData(), n = 'ph-' + j.p.id + (j.what === 'lo' ? '-s' : '') + '.jpg', tries = 0;
       if (!d) { busy--; j.no(new Error('gone')); pump(); return; }
       fd.append('file', new File([d.blob], n, { type: 'image/jpeg' }));
-      (function go() { return A.api('POST', '/jobs/' + encodeURIComponent(job) + '/sources', fd).catch(function (e) { if (++tries > 3) throw e; return new Promise(function (ok) { setTimeout(ok, 1500 * tries); }).then(go); }); })().then(function (u) {
-        j.p[j.what === 'lo' ? 'lo' : 'img'] = u.url; if (j.what === 'full') delete l.full; busy--; j.ok(); if (mm === M) keep(); pump();
+      (function go() { return A.api('POST', '/jobs/' + encodeURIComponent(job) + '/sources', fd)
+        // without a connection it waits for one: a photograph is never given up because of that
+        .catch(function (e) { if (e.off) down = true; else if (++tries > 3) throw e; said(); return new Promise(function (ok) { setTimeout(ok, e.off ? 4000 : 1500 * tries); }).then(go); }); })()
+      .then(function (u) {
+        down = false; j.p[j.what === 'lo' ? 'lo' : 'img'] = u.url; if (j.what === 'full') delete l.full; busy--; j.ok(); if (mm === M) keep(); pump();
       }, function (e) { busy--; delete jobs[j.p.id + j.what]; j.no(e); note('A photograph could not be saved: ' + e.message); pump(); });
     }
-    function said() { var s = win && $('.ob-say', win); if (s && !closing) { var n = queue.length + busy; s.textContent = work ? work : n ? 'Saving ' + n + (n === 1 ? ' picture' : ' pictures') : ''; } }
+    function said() { var s = win && $('.ob-say', win); if (s && !closing) { var n = queue.length + busy; s.textContent = work ? work : n && down ? 'No connection. ' + n + (n === 1 ? ' picture waits' : ' pictures wait') + ' for it' : n ? 'Saving ' + n + (n === 1 ? ' picture' : ' pictures') : ''; } }
     var work = '';
 
     // ---- adding photographs ----
     /* list: [{name, blob or get(), doc}], in the order they were chosen */
     function bring(list, into) {
-      var added = [], bad = [], job = jobId;
+      var added = [], bad = [], job = jobId; X.lost();
       work = 'Getting the photographs…'; said(); if (win) win.classList.add('busy');
       return list.reduce(function (P, d) {
         return P.then(function () { return d.blob ? d.blob : d.get(); }).then(function (b) { return X.get(b, d.name, function (t) { work = 'Reading ' + t; said(); }); }).then(function (r) {
-          if (!r.length) { bad.push('No photographs in “' + d.name + '”'); return null; }
+          X.lost().forEach(function (n) { bad.push('“' + n + '” cannot be opened by the browser. Save it as JPG first'); });
+          if (!r.length) { if (!bad.length) bad.push('No photographs in “' + d.name + '”'); return null; }
           return r.reduce(function (Q, f, i) {
             return Q.then(function () { if (job !== jobId || !M) return null; work = d.name + ': photograph ' + (i + 1) + ' of ' + r.length; said(); return prep(f.file, f.name); }).then(function (z) {
               if (!z || !M) return;
+              // one of which only the small copy had arrived: this is the good one for it
+              var half = M.ph.filter(function (q) { return !q.img && !(local[q.id] && local[q.id].full) && q.n === f.name && Math.abs(q.w / q.h - z.full.w / z.full.h) < 0.01; })[0];
+              if (half) { local[half.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo }; if (!half.lo) send(half, 'lo'); send(half, 'full'); added.push(half); return; }
               var p = { id: id() + id().slice(0, 3), n: f.name, d: d.doc || '', w: z.full.w, h: z.full.h, img: '', lo: '' };
               local[p.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo }; M.ph.push(p); added.push(p); send(p, 'lo'); send(p, 'full');
               if (into) into.p.push({ k: id(), ph: p.id, crop: fit(p), m: [] });
               if (win && !$('.ob-src', win)) { drawThumbs(); if (!V || !rec(V.ph)) show(p.id); if (into) drawSlots(); }
             }, function (e) { bad.push(e.message); });
-          }, Promise.resolve()).then(function () { if (d.doc && M && M.docs.indexOf(d.doc) < 0) M.docs.push(d.doc); });
+          }, Promise.resolve()).then(function () { if (d.doc && M && M.docs.indexOf(d.doc) < 0 && added.some(function (p) { return p.d === d.doc; })) M.docs.push(d.doc); });
         }).catch(function (e) { bad.push(e.message); });
       }, Promise.resolve()).then(function () {
-        work = ''; if (win) win.classList.remove('busy'); said(); keep(); if (bad.length) note(bad[0] + (bad.length > 1 ? ' (and ' + (bad.length - 1) + ' more)' : ''));
+        work = ''; if (win) win.classList.remove('busy'); said(); keep(); added.bad = bad.length; if (bad.length) note((added.length ? added.length + (added.length === 1 ? ' photograph' : ' photographs') + ' in the gallery. ' : '') + bad[0] + (bad.length > 1 ? ' (and ' + (bad.length - 1) + ' more)' : ''));
         return added;
       });
     }
@@ -148,7 +160,7 @@
         L.textContent = '';
         if (!docs.length) L.innerHTML = '<p class="os-none">This job has no documents with photographs yet.</p>';
         docs.forEach(function (d) {
-          var n = pick.indexOf(d), had = d.doc && M.docs.indexOf(d.doc) >= 0, b = document.createElement('button'); b.type = 'button'; b.className = 'os-it' + (n >= 0 ? ' on' : ''); b.setAttribute('aria-pressed', n >= 0);
+          var n = pick.indexOf(d), had = d.doc && M.docs.indexOf(d.doc) >= 0 && M.ph.some(function (p) { return p.d === d.doc; }) && !M.ph.some(function (p) { return p.d === d.doc && half(p); }), b = document.createElement('button'); b.type = 'button'; b.className = 'os-it' + (n >= 0 ? ' on' : ''); b.setAttribute('aria-pressed', n >= 0);
           b.innerHTML = '<i class="ob-n' + (n >= 0 ? '' : ' none') + '">' + (n >= 0 ? n + 1 : '') + '</i><span class="os-name">' + esc(d.name) + '</span><span class="os-kind">' + (had ? 'Already in the gallery' : NAME[d.kind]) + '</span>';
           b.disabled = !!had; b.addEventListener('click', function () { var i = pick.indexOf(d); if (i >= 0) pick.splice(i, 1); else pick.push(d); draw(); }); L.appendChild(b);
         });
@@ -160,7 +172,7 @@
       el.addEventListener('dragleave', function (e) { if (!el.contains(e.relatedTarget)) $('.os-drop', el).classList.remove('hot'); });
       el.addEventListener('drop', function (e) { e.preventDefault(); e.stopPropagation(); $('.os-drop', el).classList.remove('hot'); files(e.dataTransfer.files); });
       $('.os-no', el).addEventListener('click', function () { el.remove(); if (!M.ph.length && !points().some(function (s) { return clean(s.c); })) done(); else draw1(); });
-      $('.os-ok', el).addEventListener('click', function () { if (!pick.length) { note('Choose a document or a picture first'); return; } el.remove(); draw1(); bring(pick).then(function (r) { if (r.length) note(r.length + (r.length === 1 ? ' photograph' : ' photographs') + ' in the gallery'); if (win) draw1(); }); });
+      $('.os-ok', el).addEventListener('click', function () { if (!pick.length) { note('Choose a document or a picture first'); return; } el.remove(); draw1(); bring(pick).then(function (r) { if (r.length && !r.bad) note(r.length + (r.length === 1 ? ' photograph' : ' photographs') + ' in the gallery'); if (win) draw1(); }); });
       $('.ob-main', win).appendChild(el); draw(); ($('.os-it:not(:disabled)', el) || $('.os-no', el)).focus();
     }
     function files1(fs) {
@@ -203,7 +215,7 @@
     /* show a photograph of the gallery, or one that is in an observation */
     function show(pid, k, peek) {
       var p = rec(pid); if (!p || !win) return;
-      var pl = k ? flat().filter(function (q) { return q.x.k === k; })[0] : null, was = pl ? pl.x : M.view[pid] || {};
+      var pl = k ? every().filter(function (q) { return q.x.k === k; })[0] : null, was = pl ? pl.x : M.view[pid] || {};
       V = { ph: pid, k: pl ? k : '', m: JSON.parse(JSON.stringify(was.m || [])), sel: -1, peek: !!peek, sure: V && peek ? (V.peek ? V.sure : { ph: V.ph, k: V.k }) : null };
       $('.ob-view', win).classList.remove('none'); if (img.dataset.of !== pid) { img.dataset.of = pid; img.src = url(p); }
       fromCrop(was.crop || fit(p)); lay(); label();
@@ -221,20 +233,23 @@
     function mark() { $$('.og-it', win).forEach(function (b) { b.classList.toggle('cur', !!V && !V.k && b.dataset.p === V.ph); }); $$('.oc-t', win).forEach(function (b) { b.classList.toggle('cur', !!V && !!V.k && b.dataset.k === V.k); }); }
     function stored() {
       if (!V) return; V.peek = false; var c = cropNow();
-      if (V.k) { var q = flat().filter(function (q) { return q.x.k === V.k; })[0]; if (q) { q.x.crop = c; q.x.m = JSON.parse(JSON.stringify(V.m)); var t = $('.oc-t[data-k="' + V.k + '"] .oc-pic', win); if (t) Object.assign(t.style, face(url(rec(V.ph)), rec(V.ph).w, rec(V.ph).h, c, V.m)); } }
+      if (V.k) { var q = every().filter(function (q) { return q.x.k === V.k; })[0]; if (q && q.x.same) { delete q.x.same; note('This observation now shows the photograph once more, with its own zoom and marks'); setTimeout(function () { drawSlots(); drawThumbs(); label(); }, 0); } if (q) { q.x.crop = c; q.x.m = JSON.parse(JSON.stringify(V.m)); var t = $('.oc-t[data-k="' + V.k + '"] .oc-pic', win); if (t) Object.assign(t.style, face(url(rec(V.ph)), rec(V.ph).w, rec(V.ph).h, c, V.m)); } }
       else M.view[V.ph] = { crop: c, m: JSON.parse(JSON.stringify(V.m)) };
       keep();
     }
     function zoom(z, cx, cy) { var g = geo(); if (cx === undefined) { cx = g.w / 2; cy = g.h / 2; } z = Math.max(1, Math.min(8, z)); var f = z / S.z; S.x = cx - (cx - S.x) * f; S.y = cy - (cy - S.y) * f; S.z = z; lay(); stored(); }
     function step(d) {
       if (!V) return; var l, i;
-      if (V.k) { l = flat(); i = l.findIndex(function (q) { return q.x.k === V.k; }) + d; if (l[i]) show(l[i].x.ph, l[i].x.k); return; }
+      if (V.k) { l = every(); i = l.findIndex(function (q) { return q.x.k === V.k; }) + d; if (l[i]) show(l[i].x.ph, l[i].x.k); return; }
       l = shown(); i = l.findIndex(function (p) { return p.id === V.ph; }) + d; if (l[i]) { show(l[i].id); var t = $('.og-it[data-p="' + l[i].id + '"]', win); if (t) t.scrollIntoView({ block: 'nearest' }); }
     }
     /* into the observation that is open, with the zoom and place it has now */
     function add(pid, to, at) {
       var s = to || active(), p = rec(pid); if (!p) return;
       var mine = V && V.ph === pid && !V.k, v = M.view[pid] || {}, x = { k: id(), ph: pid, crop: mine ? cropNow() : v.crop || fit(p), m: JSON.parse(JSON.stringify((mine ? V.m : v.m) || [])) };
+      // already in the report for another observation: that one is pointed at, instead of printing the photograph twice
+      var first = flat().filter(function (q) { return q.x.ph === pid && q.s !== s; })[0], z0 = function (c, m) { return JSON.stringify([(c || fit(p)).map(function (n) { return Math.round(n * 200); }), m || []]); };
+      if (first && (z0(first.x.crop, first.x.m) === z0(x.crop, x.m) || !M.view[pid])) { x.same = first.x.k; x.crop = first.x.crop; x.m = JSON.parse(JSON.stringify(first.x.m || [])); }
       s.p.splice(at === undefined ? s.p.length : at, 0, x); M.on = s.id; send1(p); keep(); drawSlots(); drawThumbs(); if (V) label(); return x;
     }
     function send1(p) { if (local[p.id] && local[p.id].full && !p.img) send(p, 'full'); pump(); }
@@ -260,7 +275,8 @@
       }).then(function (b) { return prep(b, p.n); }).then(function (z) {
         // a turned photograph is a new picture everywhere it is used; its crop and marks start again
         var q = { id: id() + id().slice(0, 3), n: p.n, d: p.d, w: z.full.w, h: z.full.h, img: '', lo: '' }; local[q.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo };
-        M.ph.splice(M.ph.indexOf(p), 1, q); flat().forEach(function (f) { if (f.x.ph === p.id) { f.x.ph = q.id; f.x.crop = fit(q); f.x.m = []; } }); delete M.view[p.id]; send(q, 'lo'); send(q, 'full'); keep();
+        var only1 = V.k && every().filter(function (f) { return f.x.ph === p.id; }).length > 1 ? V.k : '';
+        M.ph.splice(M.ph.indexOf(p) + (only1 ? 1 : 0), only1 ? 0 : 1, q); every().forEach(function (f) { if (only1 && f.x.k === only1) delete f.x.same; if (f.x.ph === p.id && (!only1 || f.x.k === only1)) { f.x.ph = q.id; f.x.crop = fit(q); f.x.m = []; } }); if (!only1) delete M.view[p.id]; send(q, 'lo'); send(q, 'full'); keep();
         var k = V.k; win.classList.remove('busy'); draw1(); show(q.id, k);
       }).catch(function (e) { win.classList.remove('busy'); note('The photograph could not be turned: ' + e.message); });
     }
@@ -299,7 +315,7 @@
       if (!win) return; var g = $('.og-grid', win), n = numbers().ph, top = g.scrollTop, l = shown(), used = Object.keys(n).length; g.textContent = '';
       l.forEach(function (p) {
         var b = document.createElement('div'); b.className = 'og-it' + (n[p.id] ? ' used' : ''); b.dataset.p = p.id; b.draggable = true; b.tabIndex = 0; b.setAttribute('role', 'button'); b.title = p.n; b.setAttribute('aria-label', p.n + (n[p.id] ? ', photograph ' + n[p.id].join(' and ') : ''));
-        b.innerHTML = '<img alt="" loading="lazy" draggable="false" src="' + esc(url(p)) + '">' + (n[p.id] ? '<i class="ob-n">' + n[p.id].join(', ') + '</i>' : '') + '<button type="button" class="og-add" tabindex="-1" aria-label="Add to the open observation" title="Add to the open observation">+</button>';
+        b.innerHTML = '<img alt="" loading="lazy" draggable="false" src="' + esc(url(p)) + '">' + (half(p) ? '<em class="og-half" title="Only a small copy was saved. Add this photograph again and it is replaced by the sharp one.">Add again</em>' : '') + (n[p.id] ? '<i class="ob-n">' + n[p.id].join(', ') + '</i>' : '') + '<button type="button" class="og-add" tabindex="-1" aria-label="Add to the open observation" title="Add to the open observation">+</button>';
         g.appendChild(b);
       });
       if (!M.ph.length) { var e0 = document.createElement('p'); e0.className = 'og-none'; e0.textContent = 'No photographs yet. '; var b0 = btn('ob-btn', 'Add photographs'); b0.addEventListener('click', sources); e0.append(document.createElement('br'), b0, document.createElement('br'), 'or drop photographs and documents here'); g.appendChild(e0); }
@@ -324,7 +340,7 @@
           c.append(h, tools); L.appendChild(c); if (focus === s.id) h.focus(); return;
         }
         no++; c.className = 'oc' + (s.id === M.on ? ' on' : ''); c.setAttribute('aria-label', 'Observation ' + no);
-        var hd = document.createElement('div'); hd.className = 'oc-hd'; hd.innerHTML = '<strong>Observation ' + no + '</strong><span>' + refs(s, n).replace(/^\[|\]$/g, '').replace('-', ' to ').replace(/^(.+)$/, 'Photographs $1') + '</span>'; if (s.p.length === 1) hd.querySelector('span').textContent = 'Photograph ' + n[s.p[0].k]; hd.appendChild(tools); c.appendChild(hd);
+        var hd = document.createElement('div'); hd.className = 'oc-hd'; hd.innerHTML = '<strong>Observation ' + no + '</strong><span>' + refs(s, n).replace(/^\[|\]$/g, '').replace(/-/g, ' to ').replace(/^(.+)$/, 'Photographs $1') + '</span>'; if (s.p.length === 1) hd.querySelector('span').textContent = 'Photograph ' + n[s.p[0].k]; hd.appendChild(tools); c.appendChild(hd);
         var tl = document.createElement('div'); tl.className = 'oc-tiles'; if (!s.p.length) tl.innerHTML = '<p class="oc-hint">' + (s.ref && !flat().length ? 'Photographs ' + esc(s.ref.replace(/[\[\]]/g, '')) + ' in the text now. ' : '') + 'Drag photographs here, or press + on them in the gallery.</p>';
         s.p.forEach(function (x, j) {
           var p = rec(x.ph); if (!p) return; var t = document.createElement('div'); t.className = 'oc-t'; t.dataset.k = x.k; t.draggable = true;
@@ -355,9 +371,12 @@
     function move(i, d) { var x = M.list.splice(i, 1)[0]; M.list.splice(i + d, 0, x); keep(); drawSlots(); drawThumbs(); }
     /* Enter goes on to the next observation, or starts one */
     function after(i) { var x = M.list[i + 1]; if (!x || !x.p || x.p.length || clean(x.c)) { x = { id: id(), c: '', p: [] }; M.list.splice(i + 1, 0, x); } M.on = x.id; keep(); drawSlots(x.id); if (V) label(); }
-    function refs(s, n) { if (!s.p.length) return ''; var a = n[s.p[0].k], b = n[s.p[s.p.length - 1].k]; return a === b ? '[' + a + ']' : '[' + a + '-' + b + ']'; }
+    function refs(s, n) {
+      if (!s.p.length) return ''; var l = s.p.map(function (x) { return n[x.k]; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).sort(function (a, b) { return a - b; }), o = [];
+      l.forEach(function (x) { var z = o[o.length - 1]; if (z && x === z[1] + 1) z[1] = x; else o.push([x, x]); }); return '[' + o.map(function (z) { return z[0] === z[1] ? z[0] : z[0] + '-' + z[1]; }).join(', ') + ']';
+    }
     function back(was, say) { var t = document.createElement('div'); t.className = 'ob-undo'; t.setAttribute('role', 'status'); t.textContent = say; var b = btn('ob-btn', 'Undo'); b.addEventListener('click', function () { M.list = was; t.remove(); keep(); draw1(); }); t.appendChild(b); $$('.ob-undo', win).forEach(function (o) { o.remove(); }); win.appendChild(t); setTimeout(function () { t.remove(); }, 7000); }
-    function draw1() { drawSlots(); drawThumbs(); if (V && rec(V.ph)) { if (V.k && !flat().some(function (q) { return q.x.k === V.k; })) V.k = ''; label(); lay(); } else if (M.ph.length) show(M.ph[0].id); said(); }
+    function draw1() { drawSlots(); drawThumbs(); if (V && rec(V.ph)) { if (V.k && !every().some(function (q) { return q.x.k === V.k; })) V.k = ''; label(); lay(); } else if (M.ph.length) show(M.ph[0].id); said(); }
 
     // ---- dragging ----
     function dnd() {
@@ -377,7 +396,7 @@
         if (!s) return; var end = t && late(e, t) ? 1 : 0, at = t ? s.p.findIndex(function (x) { return x.k === t.dataset.k; }) + end : undefined;
         if (d.ph) { add(d.ph, s, at); return; }
         if (t && t.dataset.k === d.k) return;
-        var q = flat().filter(function (q) { return q.x.k === d.k; })[0]; if (!q) return; q.s.p.splice(q.s.p.indexOf(q.x), 1); at = t ? s.p.findIndex(function (x) { return x.k === t.dataset.k; }) + end : s.p.length; s.p.splice(at, 0, q.x); M.on = s.id; keep(); draw1();
+        var q = every().filter(function (q) { return q.x.k === d.k; })[0]; if (!q) return; q.s.p.splice(q.s.p.indexOf(q.x), 1); at = t ? s.p.findIndex(function (x) { return x.k === t.dataset.k; }) + end : s.p.length; s.p.splice(at, 0, q.x); M.on = s.id; keep(); draw1();
       });
     }
 
@@ -385,7 +404,13 @@
     function open(o) {
       o = o || {}; if (win || !A.job()) { return; }
       if (jobId !== A.job().id) { jobId = A.job().id; local = {}; jobs = {}; queue = []; }
-      M = model(); readBack(); if (!M.list.length) M.list = [{ id: id(), h: 'External' }, { id: id(), c: '', p: [] }]; if (!points().length) active(); closing = false; V = null; only = false;
+      M = model(); var gone = M.ph.filter(function (p) { return !p.lo && !p.img && !local[p.id]; });
+      if (gone.length) {
+        M.ph = M.ph.filter(function (p) { return gone.indexOf(p) < 0; }); var ids = gone.map(function (p) { return p.id; }); M.docs = M.docs.filter(function (d) { return !gone.some(function (p) { return p.d === d; }); });
+        M.list.forEach(function (s) { if (s.p) s.p = s.p.filter(function (x) { return ids.indexOf(x.ph) < 0; }); });
+        setTimeout(function () { note((gone.length === 1 ? 'One photograph' : gone.length + ' photographs') + ' had not been saved when the page was closed: ' + gone.slice(0, 3).map(function (p) { return p.n; }).join(', ') + (gone.length > 3 ? ' and more' : '') + '. Add ' + (gone.length === 1 ? 'it' : 'them') + ' again.'); }, 400);
+      }
+      out0 = []; readBack(); if (!M.list.length) M.list = [{ id: id(), h: 'External' }, { id: id(), c: '', p: [] }]; if (!points().length) active(); closing = false; V = null; only = false;
       win = document.createElement('div'); win.id = 'st-obs'; win.setAttribute('role', 'dialog'); win.setAttribute('aria-modal', 'true'); win.setAttribute('aria-label', 'Photographs and observations');
       win.innerHTML = '<header class="ob-top"><h1>Photographs and observations</h1><span class="ob-say" role="status"></span><button type="button" class="ob-btn ob-more">Add photographs</button><button type="button" class="ob-btn pri ob-done">Done</button></header>' +
         '<div class="ob-main"><div class="ob-left"><div class="ob-list"></div><div class="ob-new"><button type="button" class="ob-btn on-o">Add observation</button><button type="button" class="ob-btn on-h">Add heading</button></div><datalist id="ob-areas">' + AREAS.map(function (a) { return '<option value="' + a + '">'; }).join('') + '</datalist></div>' +
@@ -410,6 +435,7 @@
       document.addEventListener('keydown', keys, true); global.addEventListener('resize', lay);
       draw1(); if (o.k && flat().some(function (q) { return q.x.k === o.k; })) { var q = flat().filter(function (q) { return q.x.k === o.k; })[0]; M.on = q.s.id; drawSlots(q.s.id); show(q.x.ph, o.k); }
       var c1 = $('.oc.on', win); if (c1) c1.scrollIntoView({ block: 'center' });
+      if (out0.length) { var was0 = M.list.slice(), had0 = out0.slice(); back(was0.concat(had0), had0.length === 1 ? 'The observation “' + clean(had0[0].c || had0[0].h).slice(0, 60) + '” was taken out of the report. Its photographs are in the gallery.' : had0.length + ' observations were taken out of the report. Their photographs are in the gallery.'); }
       win.tabIndex = -1; win.focus({ preventScroll: true });
       if (o.files) bring(files1(o.files), o.into || null).then(function () { if (win) draw1(); }); else if (!M.ph.length || o.add) sources();
     }
@@ -424,28 +450,40 @@
       else if ((e.key === 'Enter' || e.key === ' ') && t.classList.contains('oc-box')) { e.preventDefault(); t.click(); }
       else if (e.key === 'Enter' && !t.closest('button')) { e.preventDefault(); if (t.classList.contains('og-it')) show(t.dataset.p); addShown(); }
     }
+    var placing = false;
     /* close: the photographs that are used have to be up first, then everything goes into the report */
     function done() {
       if (!win || closing) return; var need = [];
-      flat().forEach(function (q) { var p = rec(q.x.ph); if (p && !p.lo) need.push(send(p, 'lo')); if (p && !p.img && local[p.id] && local[p.id].full) need.push(send(p, 'full')); });
+      flat().forEach(function (q) { var p = rec(q.x.ph); if (p && !p.lo && local[p.id]) need.push(send(p, 'lo')); if (p && !p.img && local[p.id] && local[p.id].full) need.push(send(p, 'full')); });
       closing = true; win.classList.add('busy'); var s = $('.ob-say', win); if (need.length) s.textContent = 'Saving the photographs…';
       Promise.all(need).then(function () { return true; }, function (e) { note('Not every photograph is saved yet: ' + e.message + '. Press Done to try again.'); return false; }).then(function (ok) {
         closing = false; if (!win) return; win.classList.remove('busy'); if (!ok) { said(); return; }
-        document.removeEventListener('keydown', keys, true); global.removeEventListener('resize', lay); clearTimeout(hoverT); win.remove(); win = null; V = null; apply(); document.documentElement.classList.remove('ob-open');
+        document.removeEventListener('keydown', keys, true); global.removeEventListener('resize', lay); clearTimeout(hoverT); var shell = win; win = null; V = null; placing = true;
+        // the window stays on the screen until its photographs are in the report
+        shell.style.pointerEvents = 'none'; $('.ob-say', shell).textContent = 'Placing the photographs…'; function off() { placing = false; shell.remove(); document.documentElement.classList.remove('ob-open'); }
+        var M0 = M; A.job().state.pho = M; clearTimeout(saveT); saveT = 0;
+        // what a colleague did with the photographs in the meantime comes in first, then everything goes into the report once
+        A.fresh().then(function () { off(); if (!A.job() || A.job().id !== jobId || win) return; M = A.job().state.pho && A.job().state.pho.list ? model() : M0; apply(); var no = points().filter(function (s) { return s.p.length && !clean(s.c) && !s.p.every(function (x) { return x.own != null && clean(x.own); }); }).length; if (no) setTimeout(function () { note(no === 1 ? 'One observation has no caption yet' : no + ' observations have no caption yet'); }, 2700); });
       });
     }
 
     // ---- into the report ----
+    /* the words of an observation and the photograph numbers behind them. A caption can end in square brackets of its own */
+    function split(t, s) {
+      var c = s && clean(s.c) ? bar(dot(s.c)) : ''; if (c && t.indexOf(c) === 0) { var z = clean(t.slice(c.length)).replace(/\.$/, ''); if (!z) return null; if (/^(\[[\d\s,–—\-&and]+\]\s*)+$/.test(z)) return [t, bar(s.c), z]; }
+      return /^([\s\S]*?)\s*((?:\[[\d\s,–—\-&and]+\]\s*)+)\.?$/.exec(t);
+    }
     function obsEd() { return $('.ed[data-k="obs"]', page); }
     function text(p) { return clean(A.text(p)); }
     function capText(c) { var t = text(c).replace(/^Photograph\s+\d+\s*:\s*/, ''); return /^x{4,}\.?$/i.test(t) ? '' : t; }
     function choice(shown, list) { return '<span class="v o" data-c="' + esc(list.join('|')) + '">' + esc(shown) + '</span>'; }
     function bar(s) { return String(s).replace(/\|/g, '/'); }
+    var quiet = false;
     function apply() {
       M.list.forEach(function (s) { if (s.p) s.p.forEach(function (x) { if (x.own != null && !clean(x.own)) { delete x.own; delete x.use; } }); });
       var F = flat(), n = numbers().k, some = points().some(function (s) { return clean(s.c) || s.p.length; }), before = JSON.stringify([A.job().state.fig, (A.job().blocks || {}).obs, (A.job().blocks || {})['app-a']]);
       if (!M.applied && !M.ph.length && !some) return; // opened and closed again
-      A.pushUndo(true); M.applied = true;
+      if (!quiet) A.pushUndo(true); M.applied = true;
       // no photographs here, but captions in the report already: those stay as they are
       var bare = !F.length && !H.pairs().some(function (r) { return H.spec(r.p); }) && H.pairs().some(function (r) { return capText(r.c); });
       // the photo appendix: one pair of rows for each photograph, and one empty pair when there are none
@@ -459,8 +497,10 @@
       H.changed(L[0].p);
       if (some) observations(n);
       A.job().state.pho = M; H.render(); A.save();
-      if (JSON.stringify([A.job().state.fig, (A.job().blocks || {}).obs, (A.job().blocks || {})['app-a']]) !== before) note(F.length ? F.length + (F.length === 1 ? ' photograph' : ' photographs') + ' placed in the report' : 'Observations updated');
+      if (JSON.stringify([A.job().state.fig, (A.job().blocks || {}).obs, (A.job().blocks || {})['app-a']]) !== before && !quiet) note(F.length ? F.length + (F.length === 1 ? ' photograph' : ' photographs') + ' placed in the report' : 'Observations updated');
     }
+    /* the line of one observation has the same id in everybody's window */
+    function lineId(t) { var h = 0x811c9dc5; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193); } return ('00000000' + (0x01000000 + (h >>> 0) % 0x7E000000).toString(16)).slice(-8).toUpperCase(); }
     function listed(ed) { return $$('p.n,p.n2,p.n3,p.bl', ed).filter(function (p) { return !p.closest('.cut') && !p.closest('table'); }); }
     /* the points under Observations. Lines that are already there are kept and reworded, so Word only sees what changed */
     function observations(n) {
@@ -471,8 +511,9 @@
         var cls = s.p && heads && want.indexOf(s) > want.findIndex(function (q) { return !q.p; }) ? 'n2' : 'n', i = have.findIndex(function (p, j) { return j > last && p.dataset.ob === s.id && p.classList.contains(cls); });
         if (i < 0) { i = have.findIndex(function (p, j) { return j > last && p.classList.contains(cls) && !want.some(function (q) { return q.id === p.dataset.ob; }); }); if (i >= 0 && have.slice(last + 1, i).some(function (p) { return want.some(function (q) { return q.id === p.dataset.ob; }); })) i = -1; }
         var el; if (i >= 0) { el = have[i]; last = i; } else { el = document.createElement('p'); el.className = cls; if (at) at.after(el); else if (first) first.before(el); else ed.appendChild(el); }
-        el.dataset.ob = s.id; at = el; s._el = el;
-        var h; if (!s.p) h = esc(clean(s.h)); else {
+        if (!el.dataset.pid && el.dataset.wp == null) { var pd = lineId(s.id); if (!page.querySelector('[data-pid="' + pd + '"]')) el.dataset.pid = pd; }
+        el.dataset.ob = s.id; at = el; s._el = el; s.in = 1;
+        var h; if (s.p && !clean(s.c)) s.say = ''; if (!s.p) h = esc(clean(s.h)); else {
           var owns = s.p.filter(function (x) { return x.own != null; }).map(function (x) { return bar(dot(x.own)); }).filter(function (t, j, l) { return l.indexOf(t) === j; }), c = bar(dot(s.c)) || owns[0] || PLACE, r = s.p.length ? refs(s, n) : F0 ? '' : s.ref || '';
           h = (owns.length && !s.ok && !s.say ? choice(c, [c].concat(owns.filter(function (t) { return t !== c; }))) : esc(s.say || c)) + (r ? ' ' + r : '');
         }
@@ -483,6 +524,7 @@
     }
 
     // ---- back from the report: what was changed there by hand, by the AI, or before this window existed ----
+    var out0 = []; // observations that were deleted in the report itself
     function readBack() {
       var ed = obsEd(), by = {}, old = {}, rows = H.pairs();
       flat().forEach(function (q) { by[q.x.k] = q; });
@@ -494,14 +536,16 @@
       });
       function photo(o) { var p = M.ph.filter(function (x) { return x.img === o.f.img; })[0]; if (!p) { p = { id: id() + id().slice(0, 3), n: o.f.name || 'Photograph', d: '', w: o.f.w, h: o.f.h, img: o.f.img, lo: o.f.lo || o.f.img }; M.ph.push(p); } return { k: id(), ph: p.id, crop: o.f.crop || fit(p), m: o.f.labels || [] }; }
       if (ed) {
-        var L = listed(ed), out = [], found = {};
+        var L = listed(ed), out = [], found = {}, N0 = numbers().k;
         L.forEach(function (p, i) {
-          var t = text(p), m = /^([\s\S]*?)\s*((?:\[[\d\s,–—\-&and]+\]\s*)+)\.?$/.exec(t), w = clean(m ? m[1] : t), s = p.dataset.ob && slot(p.dataset.ob);
-          if (/^x{2,}\.?$/i.test(w) || (!w && !m)) return;
+          var t = text(p), s = p.dataset.ob && slot(p.dataset.ob), m = split(t, s && s.p ? s : M.list.filter(function (x) { return x.p && clean(x.c) && t.indexOf(bar(dot(x.c))) === 0; })[0]), w = clean(m ? m[1] : t);
+          if (/^x{2,}\.?$/i.test(w) || (!w && !m)) { if (s && s.p && s.p.length && !found[s.id]) { found[s.id] = 1; out.push(s); } return; } // no caption yet
           var isHead = !m && !p.classList.contains('n2') && !p.classList.contains('bl') && w.length < 60 && !/[.!?]$/.test(w);
           if (s && !!s.p === isHead) s = null;
           if (!s) s = M.list.filter(function (x) { return !found[x.id] && !!x.p === !isHead && (isHead ? clean(x.h) === w : clean(x.c) && dot(x.c) === dot(w)); })[0];
           if (s && found[s.id]) s = null;
+          // reworded by the AI: the numbers behind it say which observation it is
+          if (!s && m) s = M.list.filter(function (x) { return !found[x.id] && x.p && x.p.length && refs(x, N0) === clean(m[2]); })[0];
           if (isHead) {
             var nx = L[i + 1]; if (!s && p.dataset.wp != null && (!nx || /^x{2,}\.?$/i.test(text(nx)) || !nx.classList.contains('n2'))) return; // a heading of the template without points
             if (!s) s = { id: id(), h: w }; s.h = w;
@@ -514,6 +558,7 @@
           p.dataset.ob = s.id; found[s.id] = 1; out.push(s);
         });
         // observations that are not in the report: kept when they have photographs or were never placed
+        M.list.forEach(function (s) { if (M.applied && s.in && !found[s.id] && s.p && (clean(s.c) || s.p.length)) { out0.push(s); found[s.id] = 1; } });
         M.list.forEach(function (s, i) { if (found[s.id] || (M.applied && (!s.p || !s.p.length) && (s.p ? clean(s.c) : 1))) return; var j = -1; for (var b = i - 1; b >= 0 && j < 0; b--) j = out.indexOf(M.list[b]); out.splice(j + 1, 0, s); });
         M.list = out;
       }
@@ -525,13 +570,20 @@
       var m = A.job() && A.job().state && A.job().state.pho, ed = obsEd(), hit = null; if (win || !m || !m.applied || !m.list || !ed) return;
       var rows = null; listed(ed).forEach(function (p) {
         var s = p.dataset.ob && m.list.filter(function (x) { return x.id === p.dataset.ob; })[0]; if (!s || !s.p || !s.p.length || $('.v.o', p)) return;
-        var g = /^([\s\S]*?)\s*((?:\[[\d\s,–—\-&and]+\]\s*)+)\.?$/.exec(text(p)), w = clean(g ? g[1] : text(p)), was = bar(dot(s.c)), say = bar(dot(w)); if (!w || say === was || say === s.say || s.p.some(function (x) { return x.own != null && bar(dot(x.own)) === say; })) return;
+        var g = split(text(p), s), w = clean(g ? g[1] : text(p)), was = bar(dot(s.c)), say = bar(dot(w)); if (!w || /^x{2,}\.?$/i.test(w) || say === was || say === s.say || s.p.some(function (x) { return x.own != null && bar(dot(x.own)) === say; })) return;
         s.c = w; s.say = ''; rows = rows || H.pairs();
         rows.forEach(function (r) { var f = H.spec(r.p), x = f && s.p.filter(function (y) { return y.k === f.pl; })[0]; if (x && x.own == null && capText(r.c) === was) { H.caption(r.c, esc(say)); hit = r.p; } });
       });
       if (hit) { H.changed(hit); A.save(); }
     }
     var followT = 0; page.addEventListener('input', function (e) { if (!e.target.closest || !e.target.closest('.ed[data-k="obs"]')) return; clearTimeout(followT); followT = setTimeout(follow, 700); });
-    return { follow: follow, open: open, face: face, fit: fit, lines: lines, isOpen: function () { return !!win; }, debug: function () { return M; } };
+    return { follow: follow, open: open, face: face, fit: fit, lines: lines, pending: function () { return placing || queue.length + busy > 0 || !!saveT; }, isOpen: function () { return !!win; },
+      /* the photograph that belongs in row i of the appendix */
+      at: function (i) { if (!A.job() || !A.job().state.pho) return null; M = win ? M : model(); var q = flat()[i], p = q && rec(q.x.ph); return p ? { img: p.img || p.lo, lo: p.lo || p.img, w: p.w, h: p.h, name: p.n, crop: q.x.crop || fit(p), labels: q.x.m || [], pl: q.x.k } : null; },
+      /* two people changed the photographs: the report is made again from both */
+      again: function () { if (win || !A.job() || !A.job().state.pho || !A.job().state.pho.applied) return; jobId = A.job().id; M = model(); quiet = true;
+        // lines reworded in the report count; one that went missing while two versions were put together comes back
+        var was = M.list.slice(); out0 = []; readBack(); out0.slice().forEach(function (s) { M.list.splice(Math.min(was.indexOf(s), M.list.length), 0, s); }); out0 = [];
+        try { apply(); } finally { quiet = false; } }, debug: function () { return M; } };
   };
 })(window);

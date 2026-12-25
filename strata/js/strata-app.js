@@ -33,9 +33,9 @@
   function fmtTime(ts) { return ts ? new Date(ts * 1000).toLocaleString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'; }
 
   var toastT = 0;
-  function toast(msg) {
+  function toast(msg, stay) {
     var el = $('#st-toast'); el.textContent = msg; el.hidden = false;
-    clearTimeout(toastT); toastT = setTimeout(function () { el.hidden = true; }, 2600);
+    clearTimeout(toastT); toastT = setTimeout(function () { el.hidden = true; }, stay ? 90000 : Math.max(2600, 1200 + 55 * String(msg).length));
   }
 
   function copyStr(text, label) {
@@ -100,19 +100,30 @@
     return (head && head.dataset && head.dataset.requesttoken) || '';
   }
 
-  function api(method, path, body, isRaw) {
+  function api(method, path, body, isRaw, again) {
     var headers = { 'requesttoken': reqToken(), 'Accept': 'application/json' };
     var opts = { method: method, headers: headers, credentials: 'same-origin' };
     if (body instanceof FormData) opts.body = body;
     else if (body !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    var stop = window.AbortController && !(body instanceof FormData) ? new AbortController() : null, t = stop ? setTimeout(function () { stop.abort(); }, /\/(finished|review|card)$/.test(path) ? 600000 : /\/word|source|template/.test(path) ? 90000 : 30000) : 0;
+    if (stop) opts.signal = stop.signal;
+    var off = function (msg, st) { var e = new Error(msg); e.off = true; e.status = st || 0; return e; };
     return fetch(API_BASE + path, opts).then(function (r) {
       if (!r.ok) return r.text().then(function (t) {
-        var msg = 'HTTP ' + r.status;
-        try { var j = JSON.parse(t); if (j.error) msg = j.error; } catch (e) {}
-        throw new Error(msg);
+        var msg = '', j = null;
+        try { j = JSON.parse(t); if (j.error) msg = j.error; else if (j.message) msg = j.message; } catch (e) {}
+        // the page was open for so long that its pass ran out: a new one, and once more
+        if (r.status === 412 && !again) return newToken().then(function (ok) { if (!ok) throw signedOut(); return api(method, path, body, isRaw, true); });
+        if (r.status === 401 || r.status === 412) throw signedOut();
+        if (r.status === 408 || r.status === 429 || r.status >= 500 && !msg || r.status === 502 || r.status === 503 || r.status === 504) throw off('The server does not answer at the moment.', r.status);
+        var e2 = new Error(msg || 'HTTP ' + r.status); e2.status = r.status; throw e2;
       });
       return isRaw ? r.arrayBuffer().then(function (b) { return new Uint8Array(b); }) : r.json();
-    });
+    }, function () { throw off('No connection to the server.'); }).finally(function () { clearTimeout(t); });
+  }
+  function signedOut() { var e = new Error('You are signed out. Sign in again in another tab; what you wrote is kept here.'); e.off = e.out = true; e.status = 401; return e; }
+  function newToken() {
+    return fetch(window.OC && OC.generateUrl ? OC.generateUrl('/csrftoken') : '/index.php/csrftoken', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (!j || !j.token) return false; if (window.OC) OC.requestToken = j.token; document.head.dataset.requesttoken = j.token; return true; }, function () { return false; });
   }
 
   // ---- Theme & Workspace Text Zoom ----
@@ -137,7 +148,7 @@
     if (r) r.disabled = !w && REDO_STACK.length === 0;
   }
   /* One history for everything on the page: wording, values, parts, pictures and marks. Each step holds how it was before. */
-  var OWN = ['wb', 'wv', 'wl', 'wf', 'wkey', 'ai'], GROUP = null; // what is remembered about the Word layer is about now, not about then
+  var OWN = ['wb', 'wv', 'wl', 'wf', 'wkey', 'wd', 'ai', 'rv', 'check', 'stamp'], GROUP = null; // what is remembered about the Word layer is about now, not about then
   function valuesOf() { return Object.assign({}, (CUR_JOB.fill && !Array.isArray(CUR_JOB.fill.f) && CUR_JOB.fill.f) || {}, NEW_F); }
   function snapJob() {
     if (!CUR_JOB) return null;
@@ -166,9 +177,9 @@
   /* what somebody else or the AI changed is not taken back by an undo here */
   function rebase(was, now) {
     [UNDO_STACK, REDO_STACK].forEach(function (l) { l.forEach(function (s) {
-      diffKeys(was.b, now.b).forEach(function (k) { if (now.b[k] === undefined) delete s.b[k]; else s.b[k] = now.b[k]; });
+      diffKeys(was.b, now.b).forEach(function (k) { if (now.b[k] === undefined) delete s.b[k]; else s.b[k] = was.b[k] === undefined || s.b[k] === undefined || s.b[k] === was.b[k] ? now.b[k] : window.StrataSync.section(was.b[k], s.b[k], now.b[k]); });
       diffKeys(was.f, now.f).forEach(function (k) { if (now.f[k] === undefined) delete s.f[k]; else s.f[k] = now.f[k]; });
-      diffKeys(was.s, now.s).forEach(function (k) { if (now.s[k] === undefined) delete s.s[k]; else s.s[k] = now.s[k]; });
+      diffKeys(was.s, now.s).forEach(function (k) { if (now.s[k] === undefined) delete s.s[k]; else s.s[k] = was.s[k] === undefined || s.s[k] === undefined ? now.s[k] : JSON.stringify(window.StrataSync.value(JSON.parse(was.s[k]), JSON.parse(s.s[k]), JSON.parse(now.s[k]))); });
       if (was.a !== now.a) s.a = now.a;
     }); });
   }
@@ -252,9 +263,9 @@
   // ---- Tabs ----
   function showTab(name) {
     if (name !== 'workspace' && urlJob()) goUrl('');
-    $$('.st-tab').forEach(function (t) { t.hidden = t.id !== 'tab-' + name; });
     $$('.st-nav-btn[data-tab]').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === name); });
-    if (name !== 'workspace' && WV && WV.running()) { WV.sync(); saveNow(); setView(false); WV.stop(); }
+    if (name !== 'workspace' && !$('#tab-workspace').hidden) leaveJob();
+    $$('.st-tab').forEach(function (t) { t.hidden = t.id !== 'tab-' + name; });
     if (name !== 'workspace') { stopPoll(); $('#ws-docs-drawer').hidden = true; $('#st-fmtbar').hidden = true; }
     if (name !== 'tokens') { var to = $('#tok-once'); if (to) { to.hidden = true; to.innerHTML = ''; } }
     if (name === 'jobs') loadJobs();
@@ -580,12 +591,14 @@
       var add = function (label, tip, fn, cls) { var b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = tip; if (cls) b.className = cls; b.addEventListener('click', fn); tb.append(b); };
       if (marks) {
         svg = sv('svg', { 'class': 'lbl', 'data-gen': '1', preserveAspectRatio: 'none' }); stage.append(svg);
-        var put = function (make) { return function () { if (!img.naturalWidth) return; pushUndo(true); var c = st().crop, W = img.naturalWidth, H = img.naturalHeight, X = function (f) { return Math.round((c[0] + (c[2] - c[0]) * f) * W); }, Y = function (f) { return Math.round((c[1] + (c[3] - c[1]) * f) * H); }; own().push(make(X, Y, c, W, H)); pick(own().length - 1); scheduleSave(); }; };
+        var put = function (make) { return function again() { if (!img.naturalWidth) { if (!img.complete) { toast('One moment, the picture is still loading'); img.addEventListener('load', again, { once: true }); } return; } pushUndo(true); var c = st().crop, W = img.naturalWidth, H = img.naturalHeight, X = function (f) { return Math.round((c[0] + (c[2] - c[0]) * f) * W); }, Y = function (f) { return Math.round((c[1] + (c[3] - c[1]) * f) * H); }; own().push(make(X, Y, c, W, H)); pick(own().length - 1); scheduleSave(); }; };
         add('Add label', 'A label with an arrow. Double-click it to change the words.', put(function (X, Y) { return { t: 'tag', text: 'Subject Property', x: X(0.3), y: Y(0.2), ax: X(0.5), ay: Y(0.45) }; }));
         add('Add outline', 'A red outline to put around the building', put(function (X, Y, c, W, H) { return { t: 'box', cx: X(0.5), cy: Y(0.5), w: Math.round((c[2] - c[0]) * W * 0.2), h: Math.round((c[3] - c[1]) * H * 0.25), rot: 0 }; }));
         add('North mark', 'The template’s north mark', function () { var i = labs().findIndex(function (x) { return x.t === 'north'; }); if (i >= 0) { pick(i); return; } put(function (X, Y) { return { t: 'north', x: X(0.08), y: Y(0.88), s: 8 }; })(); });
         add('Remove', 'Remove the selected mark (or press Delete)', function () { me.remove(); }, 'ftb-rm');
         add('Reset marks', 'Back to the marks the AI placed', function () { pushUndo(true); delete st().labels; pick(-1); scheduleSave(); });
+        // the mark is drawn again on every click, so the browser never sees two clicks on the same thing
+        var twice = { i: -1, t: 0 }; function reword(i) { var L = labs()[i]; if (!L || L.t !== 'tag') return; var t = prompt('Label text', L.text || ''); if (t === null || !t.trim()) return; pushUndo(true); own()[i].text = t.trim(); draw(); scheduleSave(); }
         svg.addEventListener('pointerdown', function (e) {
           var t = e.target.closest && e.target.closest('[data-part]'), g = t && t.closest('.gd'); if (!g || e.button !== 0) return;
           e.preventDefault(); e.stopPropagation(); if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.blur();
@@ -603,13 +616,8 @@
             else { L.cx = cl(L0.cx + dx, W); L.cy = cl(L0.cy + dy, H); }
             draw();
           }
-          function up() { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); if (moved) scheduleSave(); }
+          function up() { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); if (moved) { scheduleSave(); return; } if (twice.i === i && Date.now() - twice.t < 450) { twice.t = 0; reword(i); } else twice = { i: i, t: Date.now() }; }
           document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
-        });
-        svg.addEventListener('dblclick', function (e) {
-          var g = e.target.closest && e.target.closest('.gd'), L = g && labs()[+g.dataset.i]; if (!L || L.t !== 'tag') return;
-          var t = prompt('Label text', L.text || ''); if (t === null || !t.trim()) return;
-          pushUndo(true); own()[+g.dataset.i].text = t.trim(); draw(); scheduleSave();
         });
       }
       add('Copy picture', 'Copy the cropped picture', function () { copyCroppedFig(img, st().crop); });
@@ -665,21 +673,26 @@
   }
 
   // ---- Workspace ----
+  var OPENING = 0;
   function openJob(jobId) {
-    if (WV) { setView(false); WV.stop(); }
+    var me = ++OPENING; leaveJob();
     Promise.all([loadTemplates(true), loadUserPrefs()]).then(function () { return api('GET', '/jobs/' + encodeURIComponent(jobId)); }).then(jobTpl).then(function (job) {
-      CUR_JOB = job; known(job, true); goUrl('job/' + encodeURIComponent(job.id));
+      if (me !== OPENING) return;
+      CUR_JOB = job; known(job, true); TOPV = job.version; EDITS = 0; NEW_F = {}; DOCS_SIG = ''; goUrl('job/' + encodeURIComponent(job.id));
       preloadJobImages(job);
       UNDO_STACK = []; REDO_STACK = []; updateUndoBtns();
       $('#nav-ws').hidden = false;
       showTab('workspace');
+      var back = bringBack();
       renderWorkspace(false);
-      // Word starts at once, underneath
-      if (WV) requestAnimationFrame(function () { setTimeout(function () { if (CUR_JOB === job || (CUR_JOB && CUR_JOB.id === job.id)) WV.start(); }, 0); });
-      startPoll();
+      if (back) { scheduleSave(); toast('Work that had not been saved yet is back in this job'); }
+      startPoll(); // the first answer also says whether this window looks after the Word file
       var pop = $('#btn-popout');
       if (pop) pop.href = (window.OC && OC.generateUrl) ? OC.generateUrl('/apps/strata/job/' + encodeURIComponent(job.id) + '?standalone=1') : ('?standalone=1');
-    }, function (e) { toast('Could not open job: ' + e.message); });
+    }, function (e) {
+      if (me !== OPENING) return; toast('Could not open job: ' + e.message);
+      if (e.off) setTimeout(function () { if (me === OPENING && !CUR_JOB) openJob(jobId); }, 5000);
+    });
   }
 
   /* a job keeps the template version it started with: fetch that one when the template has been changed since */
@@ -694,18 +707,23 @@
   function caretIn(ed) {
     var q = window.getSelection(); if (!q || !q.rangeCount || !ed.contains(q.anchorNode)) return null;
     var g = q.getRangeAt(0), r = document.createRange(), L = leafs(ed), at = function (n, o) {
-      r.selectNodeContents(ed); r.setEnd(n, o); var all = r.toString().length, el = n.nodeType === 1 ? n : n.parentElement, i = L.findIndex(function (x) { return x.contains(el); });
+      r.selectNodeContents(ed); r.setEnd(n, o); var all = r.toString().length, el = n.nodeType === 1 ? n : n.parentElement, i = L.findIndex(function (x) { return x.contains(el); }), id = i < 0 ? null : L[i].dataset.pid ? '[data-pid="' + L[i].dataset.pid + '"]' : L[i].dataset.wp != null ? '[data-wp="' + L[i].dataset.wp + '"]' : null;
       if (i < 0 && n.nodeType === 1 && n.childNodes[o]) { var c = n.childNodes[o]; i = L.findIndex(function (x) { return x === c || c.contains(x); }); return { all: all, i: i, o: 0 }; }
-      if (i < 0) return { all: all, i: -1, o: 0 }; r.selectNodeContents(L[i]); r.setEnd(n, o); return { all: all, i: i, o: r.toString().length };
+      if (i < 0) return { all: all, i: -1, o: 0 }; r.selectNodeContents(L[i]); r.setEnd(n, o); return { all: all, i: i, o: r.toString().length, id: id, t: L[i].textContent };
     };
     var x = at(g.startContainer, g.startOffset), y = g.collapsed ? x : at(g.endContainer, g.endOffset); return { n: L.length, s: x, e: y, one: g.collapsed };
+  }
+  /* where the cursor belongs when somebody else's words have come into the same line */
+  function moved1(a, o, b) {
+    if (a === undefined || a === b) return o; a = a.replace(/\u00a0/g, ' '); b = b.replace(/\u00a0/g, ' '); var head = a.slice(0, o), tail = a.slice(o); if (b.indexOf(head) === 0) return o; if (b.slice(b.length - tail.length) === tail) return b.length - tail.length;
+    for (var n = Math.min(24, o); n > 2; n -= 3) { var i = b.lastIndexOf(head.slice(-n)); if (i >= 0) return i + n; } return Math.min(o, b.length);
   }
   /* the lines of a section, cells of tables included */
   function leafs(ed) { return $$('p,h3,td,th,blockquote,.cv,.ttl', ed).filter(function (n) { return !n.querySelector('p,h3,td,th,blockquote'); }); }
   function putCaret(ed, c) {
     if (!ed || !c) return;
     var L = leafs(ed), r = document.createRange(), spot = function (p) {
-      var box = c.n === L.length && p.i >= 0 ? L[p.i] : ed, o = box === ed ? p.all : p.o, w = document.createTreeWalker(box, 4), n, at = 0, last = null;
+      var box = (p.id && $(p.id, ed)) || (c.n === L.length && p.i >= 0 ? L[p.i] : ed), o = box === ed ? p.all : moved1(p.t, p.o, box.textContent), w = document.createTreeWalker(box, 4), n, at = 0, last = null;
       while ((n = w.nextNode())) { last = n; if (o <= at + n.nodeValue.length) return [n, o - at]; at += n.nodeValue.length; }
       return last ? [last, last.nodeValue.length] : [box, 0];
     };
@@ -733,7 +751,7 @@
     $('#ws-addr').value = CUR_JOB.address || '';
     $('#ws-copy-id').textContent = CUR_JOB.id;
     if (CUR_TPL) $('#ws-slot').value = CUR_TPL.slot_id;
-    $('#ws-status').textContent = 'Saved';
+    if (!OFF_AT) showStatus('Saved');
     renderJobDocs();
 
     var page = $('#page');
@@ -763,6 +781,8 @@
     $$('.fld.today', page).forEach(function (f) { f.textContent = todayStr; });
     $$('#rv .fld', page).forEach(function (f) { if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(f.textContent.trim())) f.textContent = new Date().toLocaleDateString('en-AU', { day: '2-digit', month: '2-digit', year: 'numeric' }); });
 
+    // the last appendix has only its title in the template: the pages of the reviewed documents go below it
+    $$('.sec[data-id="s-app-c"]', page).forEach(function (x) { if ($('.ed', x)) return; var ac = document.createElement('div'); ac.className = 'ed'; ac.dataset.k = 'app-c'; ac.contentEditable = 'true'; ac.spellcheck = false; x.appendChild(ac); });
     Object.keys(blocks).forEach(function (k) {
       if (k === activeKey) return;
       var ed = $('.ed[data-k="' + k + '"]', page);
@@ -770,7 +790,7 @@
     });
     if (activeKey && savedActiveHtml !== null) {
       var edCur = $('.ed[data-k="' + activeKey + '"]', page);
-      if (edCur) edCur.innerHTML = savedActiveHtml;
+      if (edCur) edCur.innerHTML = REMOTE && typeof blocks[activeKey] === 'string' ? blocks[activeKey] : savedActiveHtml;
     }
 
     // Hydrate <x-f> values (also fallback address from top-bar job.address if filled)
@@ -1017,7 +1037,7 @@
   function itemKind(p) {
     if (!p || p.closest('table.phtb')) return null;
     var tr = p.closest('tr');
-    if (tr && tr.closest('table.tb') && !tr.closest('table.rev') && !tr.querySelector('th')) return { k: 'tr', el: tr };
+    if (tr && tr.closest('table.tb') && !tr.querySelector('th')) return { k: 'tr', el: tr };
     var ed = p.closest('.ed[data-k]'); if (!ed) return null;
     var dk = ed.dataset.k;
     if (dk === 'review') {
@@ -1049,7 +1069,7 @@
     if (pbar && (e.target === pbar || pbar.contains(e.target))) { clearTimeout(pHide); return; }
     var p = e.target.closest && e.target.closest('.ed p, .ed blockquote, .ed h3, .ed li, .ed table.tb tr');
     if (p && p.tagName === 'TR') p = p.querySelector('p') || p;
-    if (p && p !== pcur) { clearTimeout(pHide); pcur = p; placePcopy(p); }
+    if (p && (p !== pcur || pbar.hidden)) { clearTimeout(pHide); pcur = p; placePcopy(p); }
     else if (p) clearTimeout(pHide);
     else if (pcur) { clearTimeout(pHide); pHide = setTimeout(function () { pbar.hidden = true; pcur = null; }, 650); }
   });
@@ -1065,9 +1085,18 @@
     pushUndo(true);
     var ed = ik.el.closest('.ed[data-k]');
     if (ik.k === 'tr') {
-      var ntr = ik.el.cloneNode(true);
+      var tr0 = ik.el, ntr = ik.el.cloneNode(true);
       ntr.querySelectorAll('td').forEach(function (td) { td.innerHTML = '<p class="u"><br></p>'; });
       ntr.querySelectorAll('p').forEach(function (p) { p.innerHTML = '&nbsp;'; }); ntr.removeAttribute('data-sent');
+      if (tr0.closest('table.rev')) {
+        // the next issue: today, the next letter, the same author. From now on this letter is the one of the report
+        var was0 = $$('td', tr0).map(function (td) { return cleanText(td.innerText || td.textContent); }), let0 = /^[A-Y]$/.test(was0[1]) ? String.fromCharCode(was0[1].charCodeAt(0) + 1) : '', cells = $$('td', ntr), rv0 = $('.v[data-f="rev"]', tr0), rc0 = $('.v[data-f="rev_comment"]', tr0);
+        [rv0, rc0].forEach(function (v) { if (v) v.replaceWith(document.createTextNode(v.textContent)); });
+        var d0 = $('.fld', tr0); if (d0) d0.replaceWith(document.createTextNode(d0.textContent)); var t1 = new Date();
+        [('0' + t1.getDate()).slice(-2) + '/' + ('0' + (t1.getMonth() + 1)).slice(-2) + '/' + t1.getFullYear(), null, null, 'Revision'].forEach(function (t, n) { if (t && cells[n]) $('p', cells[n]).textContent = t; });
+        if (cells[1]) $('p', cells[1]).innerHTML = '<span class="v g" data-f="rev">' + esc(let0 || 'B') + '</span>'; if (cells[2]) $('p', cells[2]).innerHTML = $$('td', tr0)[2].innerHTML.replace(/<\/?p[^>]*>/g, '');
+        CUR_JOB.fill = CUR_JOB.fill || {}; CUR_JOB.fill.f = CUR_JOB.fill.f && !Array.isArray(CUR_JOB.fill.f) ? CUR_JOB.fill.f : {}; CUR_JOB.fill.f.rev = NEW_F.rev = { v: let0 || 'B', c: 'g' };
+      }
       ik.el.parentNode.insertBefore(ntr, ik.el.nextSibling); toast('Row added'); made = ntr.querySelector('p');
     } else if (ik.k === 'rev-doc') {
       var after = ik.el; while (after.nextElementSibling && after.nextElementSibling.matches('p.n2')) after = after.nextElementSibling;
@@ -1085,6 +1114,7 @@
     }
     if (ed && CUR_JOB) { CUR_JOB.blocks = CUR_JOB.blocks || {}; CUR_JOB.blocks[ed.dataset.k] = ed.innerHTML; scheduleSave(); }
     if (WV && WV.active()) WV.afterBar(made);
+    else if (made && ed) { var mr = document.createRange(), mq = window.getSelection(); ed.focus({ preventScroll: true }); mr.selectNodeContents(made); mq.removeAllRanges(); mq.addRange(mr); }
   });
   pdel.addEventListener('click', function () {
     var ik = pcopy._ik; if (!ik) return;
@@ -1219,7 +1249,10 @@
     (function walk(n, f, list) {
       Array.from(n.childNodes).forEach(function (c) {
         if (c.nodeType === 3) { add(c.nodeValue.replace(/[\r\n]+/g, ' '), f); return; }
-        if (c.nodeType !== 1 || /^(STYLE|SCRIPT|HEAD|META|LINK|TITLE|IMG|BUTTON)$/.test(c.tagName)) return;
+        if (c.nodeType !== 1 || /^(STYLE|SCRIPT|HEAD|META|LINK|TITLE|IMG|BUTTON|DEL|S|STRIKE)$/.test(c.tagName)) return;
+        // from Word: words that were deleted with Track Changes, comments, footnotes, and anything hidden
+        var sty = c.getAttribute('style') || '', cls = c.getAttribute('class') || ''; if (/mso-element\s*:\s*(comment|footnote|endnote|header|footer)/i.test(sty) || /mso-(comment|footnote|endnote)-(reference|id|continue|continuation)|(^|;)\s*(display\s*:\s*none|mso-hide\s*:\s*all)/i.test(sty) || /msoDel\b|MsoComment|Mso(Foot|End)note/i.test(cls) || (c.tagName === 'A' && /^#?_(ftn|edn|msocom)/i.test(c.getAttribute('name') || (c.getAttribute('href') || '').replace(/^[^#]*/, '')))) return;
+        if (/^(SUP|SUB)$/.test(c.tagName) || /vertical-align\s*:\s*(super|sub)\b/.test(sty)) { var up1 = c.tagName === 'SUP' || /vertical-align\s*:\s*super/.test(sty), sm = c.textContent.trim(), L1 = '0123456789+-=()n', S1 = up1 ? '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ' : '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₙ'; if (sm && sm.length < 6 && Array.from(sm).every(function (x) { return L1.indexOf(x) >= 0; })) { add(Array.from(sm).map(function (x) { return S1[L1.indexOf(x)]; }).join(''), f); return; } }
         if (c.tagName === 'BR') { if (cur) { var k0 = cur.k; open(k0); } return; }
         var g = f, w = css(c, 'font-weight'), it = css(c, 'font-style'), u = css(c, 'text-decoration(?:-line)?');
         if (/^(B|STRONG)$/.test(c.tagName) && w !== 'normal' && w !== '400' || w === 'bold' || +w >= 600) { if (g.indexOf('b') < 0) g += 'b'; } else if (w === 'normal' || w === '400') g = g.replace('b', '');
@@ -1290,7 +1323,11 @@
     FREED = null; var l = $$('font[color]:not([color="#ff0000"]),span:not([class]):not([data-f]):not([data-c]):not([data-gen])', ed); if (!l.length) return; var at = caretIn(ed);
     l.forEach(function (n) { if (n.tagName === 'FONT' && n.getAttribute('size')) { n.removeAttribute('color'); return; } while (n.firstChild) n.before(n.firstChild); n.remove(); }); ed.normalize(); if (at) putCaret(ed, at);
   }
-  pageEl.addEventListener('beforeinput', function (e) { var ed = e.target.closest && e.target.closest('.ed[contenteditable="true"]'); if (ed && /^(insertText|insertCompositionText|insertParagraph|deleteContent)/.test(e.inputType)) freeValues(ed); });
+  pageEl.addEventListener('dblclick', function (e) {
+    var v = e.target.closest && e.target.closest('.v[data-f]'), q = window.getSelection(); if (!v || !q.rangeCount) return; var r = q.getRangeAt(0), a = v.contains(r.startContainer), b = v.contains(r.endContainer); if (a && b) return;
+    var w = document.createRange(); w.selectNodeContents(v); if (a) w.setStart(r.startContainer, r.startOffset); if (b) w.setEnd(r.endContainer, r.endOffset); if (w.toString()) { q.removeAllRanges(); q.addRange(w); }
+  });
+  pageEl.addEventListener('beforeinput', function (e) { var ed = e.target.closest && e.target.closest('.ed[contenteditable="true"]'); if (!ed || e.defaultPrevented) return; if (valueKeys(e, ed)) return; if (/^(insertText|insertCompositionText|insertParagraph|deleteContent)/.test(e.inputType)) freeValues(ed); });
 
   pageEl.addEventListener('paste', function (e) {
     var ed = e.target.closest && e.target.closest('.ed[contenteditable="true"]'), cd = e.clipboardData; if (!ed || !cd) return;
@@ -1314,6 +1351,7 @@
     // a few words from the middle of a sentence keep the space in front of them and behind
     if (one && L[0].s.length && !/[\r\n]/.test(t.replace(/^[\r\n]+|[\r\n]+$/g, ''))) { if (/^[ \u00a0]/.test(t) && !/^ /.test(L[0].s[0][0])) L[0].s[0][0] = ' ' + L[0].s[0][0]; var z = L[0].s[L[0].s.length - 1]; if (/[ \u00a0]$/.test(t.replace(/[\r\n]+$/, '')) && !/ $/.test(z[0])) z[0] += ' '; }
     var words = function (l) { return l.s.map(function (x) { return x[0]; }).join(''); };
+    if (ed.dataset.k === 'review') L.forEach(function (l) { if (l.k !== 'n2' && /,?\s*(un)?dated\b[^:]{0,60}:\s*$/i.test(words(l))) l.k = 'n3'; });
     var v0 = up(r.startContainer).closest('.v,[data-c]'), v1 = up(r.endContainer).closest('.v,[data-c]');
     // the selection can start or end just outside the value it covers
     var v = v0 || v1 || $$('.v,[data-c]', ed).filter(function (x) { return r.toString() && x.textContent === r.toString() && r.intersectsNode(x); })[0];
@@ -1359,13 +1397,18 @@
   function kindFor(l, p, ed) {
     var c = (String(p.className).match(/\b(n|n2|n3|u|bl|al|q|sb|c|cap|li)\b/) || ['u'])[0]; if (c === 'cap' || c === 'c') c = 'u'; if (/^(bl|al|q|sb)$/.test(c) && (l.k === '' || l.k === 'n')) c = hasKind(ed, 'n') ? 'n' : 'u';
     if (l.k === 'plain') return /^(n|n2|n3|u)$/.test(c) && !/^(obs|review)$/.test(ed.dataset.k) ? 'u' : c;
-    if (l.k === 'sub') return /^(obs|review)$/.test(ed.dataset.k) ? c : hasKind(ed, 'n') ? 'sb' : 'u'; if (l.k === 'bl' || l.k === 'al' || l.k === 'q') return l.k; if (l.k === 'n2') return hasKind(ed, 'n2') || hasKind(ed, 'n') ? 'n2' : c; if (l.k === 'n') return hasKind(ed, 'n') || c === 'n' ? 'n' : c; return c;
+    if (l.k === 'n3') return 'n3'; if (l.k === 'sub') return /^(obs|review)$/.test(ed.dataset.k) ? c : hasKind(ed, 'n') ? 'sb' : 'u'; if (l.k === 'bl' || l.k === 'al' || l.k === 'q') return l.k; if (l.k === 'n2') return hasKind(ed, 'n2') || hasKind(ed, 'n') ? 'n2' : c; if (l.k === 'n') return hasKind(ed, 'n') || c === 'n' ? 'n' : c; return c;
   }
 
   // ---- Editing, choices, hover cards ----
   function caretEl() { var q = window.getSelection(), n = q && q.anchorNode; return n ? (n.nodeType === 1 ? n : n.parentElement) : null; }
   pageEl.addEventListener('keydown', function (e) {
     var ed = e.target.closest && e.target.closest('.ed[contenteditable="true"]'), q = window.getSelection(), el = caretEl(); if (!ed || !q || !el || e.isComposing) return;
+    // Tab goes to the next cell of a table. In the text it must not jump to a button, where the next letters would press it
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault(); var td = el.closest('td,th'), cs = td && $$('td,th', td.closest('table')), nx1 = cs && cs[cs.indexOf(td) + (e.shiftKey ? -1 : 1)];
+      if (nx1) { var g1 = document.createRange(); g1.selectNodeContents($('p', nx1) || nx1); q.removeAllRanges(); q.addRange(g1); } return;
+    }
     // on the cover every value is one line: Enter finishes it
     if (e.key === 'Enter' && !e.shiftKey && ed.dataset.k === 'cover') { e.preventDefault(); ed.blur(); q.removeAllRanges(); return; }
     // at the start of a numbered line Backspace takes the number off first, as Word does
@@ -1375,15 +1418,70 @@
       e.preventDefault(); pushUndo(true); p.classList.remove('n', 'n2', 'n3', 'bl', 'al', 'q', 'sb', 'mk'); p.removeAttribute('data-mk'); p.classList.add('u'); saveEd(ed);
     }
   });
+  pageEl.addEventListener('beforeinput', function (e) {
+    var ed = e.target.closest && e.target.closest('.sec .ed[contenteditable="true"]'), q = window.getSelection(); if (!ed || e.defaultPrevented || (e.inputType !== 'deleteContentForward' && e.inputType !== 'deleteByCut') || !q.rangeCount || q.isCollapsed) return;
+    // three clicks and Delete: the line goes, not only its words. (Backspace empties it, to type something else)
+    // several whole lines, deleted or cut: no empty number stays behind
+    var r = q.getRangeAt(0), bare = function (t) { return String(t).replace(/[\s\u200b]/g, ''); }, all = $$('p,h3', ed).filter(function (x) { return !x.closest('table,.cut'); }), ps = all.filter(function (x) { return r.intersectsNode(x); });
+    var i1 = ps.length - 1; if (i1 > 0) { var tl = document.createRange(); tl.selectNodeContents(ps[i1]); if (ps[i1].contains(r.endContainer)) tl.setEnd(r.endContainer, r.endOffset); if (!bare(tl.toString()) && bare(ps[i1].textContent)) ps.pop(); }
+    if (ps.length > 1 && ps.length < all.length && ps.every(function (x) { return x.parentElement === ed && !$('.wimg', x); }) && !$$('table,figure', ed).some(function (x) { return r.intersectsNode(x); }) && bare(r.toString()) === bare(ps.map(function (x) { return x.textContent; }).join(''))) {
+      e.preventDefault(); pushUndo(true); var af = all[all.indexOf(ps[ps.length - 1]) + 1], be = all[all.indexOf(ps[0]) - 1]; ps.forEach(function (x) { x.remove(); }); var g0 = document.createRange(), t0 = af || be; g0.selectNodeContents(t0); g0.collapse(t0 === af); q.removeAllRanges(); q.addRange(g0); saveEd(ed); GROUP = null; return;
+    }
+    if (e.inputType !== 'deleteContentForward') return;
+    var a = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement, p = a.closest('p'); if (!p || p.closest('table,figure') || p.parentElement !== ed || $('.wimg', p) || $$('p,h3', ed).filter(function (x) { return !x.closest('table,.cut'); }).length < 2) return;
+    var w = document.createRange(); w.selectNodeContents(p); if (cleanText(r.toString()) !== cleanText(p.textContent)) return;
+    e.preventDefault(); pushUndo(true); var nx = p.nextElementSibling, pv = p.previousElementSibling; p.remove(); var g = document.createRange(), to = nx && /^(P|H3)$/.test(nx.tagName) ? nx : pv; if (to) { g.selectNodeContents(to); g.collapse(to === nx); q.removeAllRanges(); q.addRange(g); } saveEd(ed); GROUP = null;
+  });
   function saveEd(ed) { CUR_JOB.blocks = CUR_JOB.blocks || {}; CUR_JOB.blocks[ed.dataset.k] = ed.innerHTML; updateCounts(); scheduleSave(); }
+  /* the firm's letters stand in front of the job number already */
+  function bareNo(v) {
+    var pf = (CUR_TPL && CUR_TPL.firm && CUR_TPL.firm.prefix) || '', t = cleanText(v.textContent); if (!v.isConnected || v.dataset.f !== 'project_no' || !pf || t.slice(0, pf.length).toUpperCase() !== pf.toUpperCase() || !/^[\s-]*\d/.test(t.slice(pf.length))) return;
+    v.textContent = t.slice(pf.length).replace(/^[\s-]+/, ''); syncVal(v); var ed = v.closest('.ed[data-k]'); if (ed) saveEd(ed);
+  }
   /* a date typed as 23/12/2026 in the text of the report becomes 23 December 2026 once the cursor leaves it */
   var MONTHS = 'January February March April May June July August September October November December'.split(' '), LASTV = null;
   function longDate(v) {
     if (!v || !v.isConnected || !v.dataset.f || !v.closest('.sec') || v.closest('table.rev')) return; var m = /^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/.exec(cleanText(v.textContent)); if (!m || +m[2] < 1 || +m[2] > 12 || +m[1] < 1 || +m[1] > 31 || !/date/.test(v.dataset.f)) return;
+    if (new Date(+m[3], +m[2] - 1, +m[1]).getDate() !== +m[1]) { toast(MONTHS[m[2] - 1] + ' ' + m[3] + ' has no day ' + +m[1] + '. Check this date.'); v.className = 'v o'; return; }
     v.textContent = +m[1] + ' ' + MONTHS[m[2] - 1] + ' ' + m[3]; syncVal(v); var ed = v.closest('.ed[data-k]'); if (ed) saveEd(ed);
   }
-  document.addEventListener('selectionchange', function () { if (!CUR_JOB || (WV && WV.active())) return; var el = caretEl(), v = el && el.closest && el.closest('#page .v[data-f]'); if (LASTV && LASTV !== v) longDate(LASTV); LASTV = v || null; });
+  document.addEventListener('selectionchange', function () { if (!CUR_JOB || (WV && WV.active())) return; var el = caretEl(), v = el && el.closest && el.closest('#page .v[data-f]'); if (LASTV && LASTV !== v) { longDate(LASTV); bareNo(LASTV); } LASTV = v || null; });
   /* a value typed in one place shows in every place */
+  /* the words the template has in this place */
+  function hint(k) { var d = new DOMParser().parseFromString(((CUR_TPL && CUR_TPL.processed && CUR_TPL.processed.page) || '') + COVER_TPL_HTML + ((CUR_TPL && CUR_TPL.processed && CUR_TPL.processed.rev) || ''), 'text/html'), x = d.querySelector('x-f[k="' + CSS.escape(k) + '"]'); return x ? x.textContent : 'X' + k.replace(/(^|_)(\w)/g, function (a, b, c) { return c.toUpperCase(); }) + 'X'; }
+  /* nothing in it any more: the placeholder comes back, here and everywhere else */
+  function emptyVal(k) {
+    var h = hint(k), eds = []; CUR_JOB.fill = CUR_JOB.fill && !Array.isArray(CUR_JOB.fill) ? CUR_JOB.fill : {}; CUR_JOB.fill.f = CUR_JOB.fill.f && !Array.isArray(CUR_JOB.fill.f) ? CUR_JOB.fill.f : {};
+    CUR_JOB.fill.f[k] = NEW_F[k] = Object.assign({}, CUR_JOB.fill.f[k] || {}, { v: '', c: 'r' });
+    $$('.v[data-f="' + CSS.escape(k) + '"]', pageEl).forEach(function (v) { v.textContent = h; v.className = isGap(h) ? 'v r' : 'v o'; var ed = v.closest('.ed[data-k]'); if (ed && eds.indexOf(ed) < 0) eds.push(ed); });
+    eds.forEach(function (ed) { if ((CUR_JOB.blocks || {})[ed.dataset.k] !== undefined) CUR_JOB.blocks[ed.dataset.k] = ed.innerHTML; });
+    if (k === 'address') { CUR_JOB.address = ''; $('#ws-addr').value = ''; } updateCounts(); scheduleSave();
+  }
+  /* Typing over a whole value, or deleting its last letter: the browser would take the value itself away, and the words after
+     that would belong to nothing. So this is done here. */
+  function valueKeys(e, ed) {
+    var q = window.getSelection(); if (!q.rangeCount || e.isComposing) return false; var r = q.getRangeAt(0), del = /^delete/.test(e.inputType), ins = e.inputType === 'insertText' || e.inputType === 'insertReplacementText'; if (!del && !ins) return false;
+    var tidy = function (t) { return String(t).replace(/\u200b/g, ''); }, v = null, a = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+    if (del && !r.collapsed && e.inputType === 'deleteContentForward' && a.closest('.sec p') && !a.closest('table') && cleanText(r.toString()) === cleanText(a.closest('p').textContent)) return false; // the whole line goes
+    if (r.collapsed) {
+      if (!del) return false; v = a.closest('.v[data-f],.v[data-c]'); var t = v && tidy(v.textContent); if (!v || !t) return false;
+      var pre = document.createRange(); pre.selectNodeContents(v); pre.setEnd(r.startContainer, r.startOffset); var at = tidy(pre.toString()).length;
+      if (t.length !== 1 && !(/Word|Line/.test(e.inputType) && !/\s/.test(t))) return false; if (/Backward/.test(e.inputType) ? !at : at) return false;
+    } else {
+      var sel = cleanText(r.toString()); if (!sel) return false; v = $$('.v[data-f],.v[data-c]', ed).filter(function (x) { return r.intersectsNode(x) && cleanText(x.textContent) === sel; })[0]; if (!v) return false;
+      // a whole line that holds nothing but this value is deleted as a line
+      if (del && v.closest('p') && cleanText(v.closest('p').textContent) === sel && !v.contains(r.startContainer) && !v.contains(r.endContainer)) return false;
+    }
+    e.preventDefault(); typingStep(e, ed); var word = ins ? e.data || (e.dataTransfer && e.dataTransfer.getData('text/plain')) || '' : ''; v.textContent = word || '\u200b';
+    if (del) v.setAttribute('data-was', '1'); var g = document.createRange(); g.setStart(v.firstChild, v.firstChild.nodeValue.length); g.collapse(true); q.removeAllRanges(); q.addRange(g);
+    var ev = new InputEvent('input', { bubbles: true, inputType: e.inputType, data: e.data }); ev._own = 1; ed.dispatchEvent(ev); return true;
+  }
+  document.addEventListener('selectionchange', function () {
+    if (!CUR_JOB) return; var el = caretEl(); $$('.v[data-was]', pageEl).forEach(function (v) {
+      if (v.textContent.replace(/[\u200b\s]/g, '')) { v.removeAttribute('data-was'); return; } if (el && v.contains(el) && document.activeElement && document.activeElement.contains(v)) return;
+      v.removeAttribute('data-was'); if (v.dataset.f) emptyVal(v.dataset.f); else { var ed = v.closest('.ed[data-k]'); v.remove(); if (ed) saveEd(ed); }
+    });
+  });
   function syncVal(fSpan) {
     if (fSpan && fSpan.dataset.f) {
       var fk = fSpan.dataset.f, newV = cleanText(window.StrataWord.pageText(fSpan));
@@ -1424,9 +1522,12 @@
     var sel = window.getSelection();
     var aNode = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
     var fSpan = aNode && aNode.closest && aNode.closest('.v[data-f]');
+    // the invisible sign that kept an emptied value open is not needed any more
+    if (fSpan && fSpan.textContent.length > 1 && fSpan.textContent.indexOf('\u200b') >= 0) { var zw = document.createTreeWalker(fSpan, 4), zn; while ((zn = zw.nextNode())) for (var zi; (zi = zn.nodeValue.indexOf('\u200b')) >= 0 && fSpan.textContent.length > 1;) zn.deleteData(zi, 1); }
     syncVal(fSpan);
     CUR_JOB.blocks = CUR_JOB.blocks || {};
     CUR_JOB.blocks[ed.dataset.k] = ed.innerHTML;
+    if (/^insert(Paragraph|FromPaste)$/.test(e.inputType)) giveIds(); // a line made with Enter starts as a copy of the one before it, its id included
     scheduleSave();
   });
   /* A click only puts the cursor there. Where there are choices, it shows them */
@@ -1785,7 +1886,8 @@
     var v = el.closest('[data-c],.v[data-f]');
     if (v) {
       var sp = (v.dataset.f && (wmap.spanning || []).find(function (x) { return x.key === v.dataset.f; })) || null;
-      var list = (v.getAttribute('data-c') || '').split('|').filter(function (x) { return x !== ''; });
+      var pf = (CUR_TPL && CUR_TPL.firm && CUR_TPL.firm.prefix) || '', pn = CUR_JOB.fill && CUR_JOB.fill.f && CUR_JOB.fill.f.project_no && CUR_JOB.fill.f.project_no.v;
+      var list = (v.getAttribute('data-c') || '').split('|').filter(function (x) { return x !== ''; }).map(function (x) { return x.replace(/@prefix/g, pf).replace(/XInsertPRJX/g, pn || 'XInsertPRJX'); });
       if (!sp && !list.length && !v.dataset.f) return null;
       return {
         info: sp ? 'Export Word replaces <code>' + esc(sp.tok) + '</code> in: ' + esc(sp.where || 'whole document') + '.' : '',
@@ -1794,6 +1896,7 @@
           return { label: c, run: function () {
             var sc = v.closest('.hd') && v.closest('.sec'); if (sc) { setTitle(sc.dataset.id, c); return; }
             v.textContent = c; if (v.classList.contains('v')) { v.className = 'v g'; v.removeAttribute('data-std'); }
+            if (/XInsertPRJX/.test(c)) { v.innerHTML = esc(c).replace('XInsertPRJX', '<span class="v r" data-f="project_no">XInsertPRJX</span>'); } else if (pn && c.indexOf(pf + pn) >= 0) v.innerHTML = esc(c).replace(esc(pf + pn), esc(pf) + '<span class="v g" data-f="project_no">' + esc(pn) + '</span>');
             if (v.dataset.f) {
               $$('.v[data-f="' + v.dataset.f + '"]', pageEl).forEach(function (o) { o.textContent = c; o.className = 'v g'; o.removeAttribute('data-std'); });
               CUR_JOB.fill = CUR_JOB.fill || {}; CUR_JOB.fill.f = CUR_JOB.fill.f && !Array.isArray(CUR_JOB.fill.f) ? CUR_JOB.fill.f : {};
@@ -1852,76 +1955,167 @@
 
   function scheduleSave() {
     if (!CUR_JOB) return;
-    EDITS++; $('#ws-status').textContent = 'Saving…'; clearTimeout(SAVE_TIMER); SAVE_FROM = SAVE_FROM || Date.now(); SAVE_TIMER = setTimeout(saveNow, Math.max(0, Math.min(700, SAVE_FROM + 2500 - Date.now())));
+    if (CUR_JOB.gone) return;
+    EDITS++; keepSoon(); if (OFF_AT) { if (WV && WV.running() && !FROM_WV) WV.local(); return; } // the next try saves it
+    showStatus('Saving…'); clearTimeout(SAVE_TIMER); SAVE_FROM = SAVE_FROM || Date.now(); SAVE_TIMER = setTimeout(saveNow, Math.max(0, Math.min(700, SAVE_FROM + 2500 - Date.now())));
     if (WV && WV.running() && !FROM_WV) WV.local();
   }
   var FROM_WV = false, SAVING = null, SAVE_FROM = 0;
   var ME = root.dataset.uid || '';
-  var KNOWN = { blocks: {}, state: {} };
-  /* Wording that only came in from Word is an echo of what somebody else did. It never goes over what that person saved
-     in the meantime: the server gets the text it was based on along with it, and leaves it out if that is no longer there. */
-  var ECHO = {};
-  function pristine(k) { return JSON.stringify((CUR_JOB.blocks || {})[k]) === KNOWN.blocks[k]; }
-  function echo(ks) { ks.forEach(function (k) { ECHO[k] = JSON.stringify((CUR_JOB.blocks || {})[k]); }); }
-  function body0() {
-    var b = { address: $('#ws-addr').value.trim(), slot_id: $('#ws-slot').value, blocks: changedIn('blocks'), state: changedIn('state') }, was = {};
-    Object.keys(b.blocks).forEach(function (k) { if (ECHO[k] && ECHO[k] === JSON.stringify(b.blocks[k]) && KNOWN.blocks[k]) was[k] = JSON.parse(KNOWN.blocks[k]); });
-    if (Object.keys(was).length) b.was = was;
-    return b;
-  }
+  /* Each window has a name of its own, kept when it is loaded again. A copy of a tab gets a new one. */
+  var WIN = (function () { var w = ''; try { w = sessionStorage.getItem('strata:win') || ''; sessionStorage.removeItem('strata:win'); } catch (e) {} return w || Math.random().toString(36).slice(2, 10) + Date.now().toString(36); })(), SEQ = Date.now();
+  window.addEventListener('pageshow', function () { try { sessionStorage.removeItem('strata:win'); } catch (e) {} });
+  /* What the server had when this window last looked. Everything that is different from it is not saved yet. */
+  var KNOWN = { blocks: {}, state: {}, address: '', slot: '' }, WKEYS = ['wb', 'wv', 'wl', 'wf', 'wkey', 'wd'], THEIRS = ['ai', 'stamp', 'check', 'rv'];
   function changedIn(part) {
     var now = CUR_JOB[part] || {}, out = {};
-    Object.keys(now).forEach(function (k) { if (JSON.stringify(now[k]) !== KNOWN[part][k]) out[k] = now[k]; });
+    Object.keys(now).forEach(function (k) { if (part === 'state' && THEIRS.indexOf(k) >= 0) return; if (now[k] !== undefined && JSON.stringify(now[k]) !== KNOWN[part][k]) out[k] = now[k]; });
     // pictures go up one by one, so that two people adding pictures keep each other's
     if (part === 'state' && out.fig) {
       var was = figsKnown(), f = {}; now = Array.isArray(out.fig) ? {} : out.fig;
       Object.keys(now).forEach(function (k) { if (JSON.stringify(now[k]) !== JSON.stringify(was[k])) f[k] = now[k]; });
       Object.keys(was).forEach(function (k) { if (now[k] === undefined) f[k] = null; });
-      out.fig = f;
+      if (Object.keys(f).length) out.fig = f; else delete out.fig;
     }
     return out;
   }
   function figsKnown() { var f = KNOWN.state.fig ? JSON.parse(KNOWN.state.fig) : {}; return f && !Array.isArray(f) ? f : {}; }
   function known(from, fresh) {
-    if (!fresh && from.state && from.state.fig) { var f = figsKnown(); Object.keys(from.state.fig).forEach(function (k) { if (from.state.fig[k] === null) delete f[k]; else f[k] = from.state.fig[k]; }); from = { blocks: from.blocks, state: Object.assign({}, from.state, { fig: f }) }; }
+    if (!fresh && from.state && from.state.fig) { var f = figsKnown(); Object.keys(from.state.fig).forEach(function (k) { if (from.state.fig[k] === null) delete f[k]; else f[k] = from.state.fig[k]; }); from = Object.assign({}, from, { state: Object.assign({}, from.state, { fig: f }) }); }
     ['blocks', 'state'].forEach(function (part) { if (fresh) KNOWN[part] = {}; Object.keys(from[part] || {}).forEach(function (k) { KNOWN[part][k] = JSON.stringify(from[part][k]); }); });
+    if (from.address !== undefined) KNOWN.address = from.address; if (from.slot_id !== undefined) KNOWN.slot = from.slot_id;
   }
-  function unsaved() { return Object.keys(NEW_F).length > 0 || Object.keys(changedIn('blocks')).length > 0 || Object.keys(changedIn('state')).some(function (k) { return ['wb', 'wv', 'wl', 'wf', 'wkey'].indexOf(k) < 0; }); }
+  /* every line gets its id when it is written, so that it is the same line in everybody's window */
+  function giveIds() {
+    $$('.sec .ed[data-k]', pageEl).forEach(function (ed) {
+      var k = ed.dataset.k, b = CUR_JOB.blocks || {}; if (b[k] === undefined || JSON.stringify(b[k]) === KNOWN.blocks[k]) return;
+      var used = {}, did = false;
+      $$('p,h3', ed).forEach(function (p) {
+        if (p.closest('table,[data-gen]') || p.closest('.cut')) return; var id = p.dataset.pid || (p.dataset.wp != null ? 'w' + p.dataset.wp : '');
+        if (id && used[id]) { p.removeAttribute('data-wp'); id = ''; } if (!id) { id = p.dataset.pid = window.StrataWord.newPid(); did = true; } used[id] = 1;
+      });
+      $$('table', ed).forEach(function (t) { if (t.closest('[data-gen]') || t.dataset.tid || $('[data-pid],[data-wp]', t)) return; t.dataset.tid = window.StrataWord.newPid(); did = true; });
+      if (did) b[k] = ed.innerHTML;
+    });
+  }
+  function body0() {
+    var b = { win: WIN, had: CUR_JOB.version, seq: ++SEQ }, x = changedIn('blocks'), y = changedIn('state'), was = {}, addr = CUR_JOB.address || '';
+    if (WV && !LEAD) WKEYS.forEach(function (k) { delete y[k]; }); // only the window with the Word file knows about these
+    if (addr !== KNOWN.address) b.address = addr; if (CUR_JOB.slot_id !== KNOWN.slot) b.slot_id = CUR_JOB.slot_id;
+    if (Object.keys(x).length) b.blocks = x;
+    if (Object.keys(y).length) { b.state = y; Object.keys(y).forEach(function (k) { if (k !== 'fig' && WKEYS.indexOf(k) < 0 && KNOWN.state[k]) was[k] = JSON.parse(KNOWN.state[k]); }); if (Object.keys(was).length) b.wasS = was; }
+    if (Object.keys(NEW_F).length) b.fill = { f: NEW_F };
+    return b;
+  }
+  function unsaved() { return !!CUR_JOB && (Object.keys(NEW_F).length > 0 || (CUR_JOB.address || '') !== KNOWN.address || Object.keys(changedIn('blocks')).length > 0 || Object.keys(changedIn('state')).some(function (k) { return WKEYS.indexOf(k) < 0; })); }
+
+  // ---- What is not saved yet is also kept on this computer, with the text it was written over ----
+  var KEEP_T = 0;
+  function keepNow() {
+    clearTimeout(KEEP_T); KEEP_T = 0; if (!CUR_JOB) return true; var id = CUR_JOB.id + ':' + WIN;
+    if (!unsaved()) { window.StrataSync.forget(id); return true; }
+    var x = changedIn('blocks'), y = changedIn('state'), b = {}, s = {}; WKEYS.forEach(function (k) { delete y[k]; });
+    Object.keys(x).forEach(function (k) { b[k] = [KNOWN.blocks[k] ? JSON.parse(KNOWN.blocks[k]) : null, x[k]]; });
+    Object.keys(y).forEach(function (k) { s[k] = k === 'fig' ? [null, y[k]] : [KNOWN.state[k] ? JSON.parse(KNOWN.state[k]) : null, y[k]]; });
+    return window.StrataSync.keep(id, { t: Date.now(), who: ME, b: b, s: s, f: Object.assign({}, SENT_F, NEW_F), a: (CUR_JOB.address || '') !== KNOWN.address ? [KNOWN.address, CUR_JOB.address] : null });
+  }
+  function keepSoon() { if (!KEEP_T) KEEP_T = setTimeout(keepNow, 400); }
+  /* the job was closed, or the computer went off, before everything was saved: it is worked into the job as it is now */
+  function bringBack() {
+    var did = false, lost = [];
+    window.StrataSync.kept(CUR_JOB.id, WIN).forEach(function (o) {
+      window.StrataSync.forget(o.key); if (o.who !== ME) return;
+      Object.keys(o.b || {}).forEach(function (k) { var now = (CUR_JOB.blocks || {})[k], h = now === undefined ? o.b[k][1] : window.StrataSync.section(o.b[k][0], o.b[k][1], now, lost); if (h !== now) { CUR_JOB.blocks = CUR_JOB.blocks && !Array.isArray(CUR_JOB.blocks) ? CUR_JOB.blocks : {}; CUR_JOB.blocks[k] = h; did = true; } });
+      var st = CUR_JOB.state = CUR_JOB.state || {};
+      Object.keys(o.s || {}).forEach(function (k) {
+        if (k === 'fig') { var f = Object.assign({}, st.fig && !Array.isArray(st.fig) ? st.fig : {}); Object.keys(o.s.fig[1]).forEach(function (i) { if (o.s.fig[1][i] === null) delete f[i]; else f[i] = o.s.fig[1][i]; }); if (JSON.stringify(f) !== JSON.stringify(st.fig)) { st.fig = f; did = true; } return; }
+        var v = window.StrataSync.value(o.s[k][0], o.s[k][1], st[k]); if (JSON.stringify(v) !== JSON.stringify(st[k])) { st[k] = v; did = true; }
+      });
+      if (Object.keys(o.f || {}).length) { CUR_JOB.fill = CUR_JOB.fill && !Array.isArray(CUR_JOB.fill) ? CUR_JOB.fill : {}; CUR_JOB.fill.f = CUR_JOB.fill.f && !Array.isArray(CUR_JOB.fill.f) ? CUR_JOB.fill.f : {}; Object.keys(o.f).forEach(function (k) { if (((CUR_JOB.fill.f[k] || {}).v) === o.f[k].v) return; CUR_JOB.fill.f[k] = NEW_F[k] = o.f[k]; did = true; }); }
+      if (o.a && CUR_JOB.address === o.a[0]) { CUR_JOB.address = o.a[1]; did = true; }
+    });
+    if (lost.length) setTimeout(function () { sayLost(lost, ''); }, 300);
+    return did;
+  }
+
+  // ---- Saving ----
+  var OFF_AT = 0, TRY = 0, SENT_F = {}, OFF_WHY = null;
+  function lineDown(e) {
+    var first = !OFF_AT; OFF_AT = OFF_AT || Date.now(); OFF_WHY = e; TRY++;
+    var safe = keepNow(); showStatus(e.out ? 'Signed out' : 'No connection');
+    if (first) netBar(e.out ? 'You are signed out. ' + (safe ? 'What you write is kept on this computer.' : 'Keep this window open.') + ' Sign in in another tab, then come back here.' : 'No connection. ' + (safe ? 'You can go on working: everything is kept on this computer and saved as soon as the connection is back.' : 'You can go on working, but keep this window open: this computer has no room to keep a copy.'));
+  }
+  function lineUp() {
+    if (!OFF_AT) return; OFF_AT = 0; TRY = 0; OFF_WHY = null; netBar('');
+    $$('img', pageEl).forEach(function (i) { if (i.src && i.complete && !i.naturalWidth) i.src = i.src; }); if (PH) PH.reload();
+    if (WV && WV.running()) WV.reconnect();
+  }
+  function netBar(t) { var n = document.getElementById('st-net'); if (!n) { n = document.createElement('div'); n.id = 'st-net'; n.setAttribute('role', 'status'); root.appendChild(n); } n.textContent = t; n.hidden = !t; }
+  function showStatus(t) { $('#ws-status').textContent = t; $('#ws-status').classList.toggle('bad', /^(No connection|Signed out|Not saved)/.test(t)); }
+  window.addEventListener('online', function () { if (CUR_JOB && OFF_AT) beat(); });
+  window.addEventListener('offline', function () { if (CUR_JOB) lineDown({}); });
+  function typingIn(k) { var el = caretEl(), v = el && el.closest && el.closest('.v[data-f]'); return !!(v && v.dataset.f === k && Date.now() - TYPED < 6000) || (k === 'address' && document.activeElement === $('#ws-addr')); }
   function saveNow() {
     if (!CUR_JOB) return Promise.resolve();
     clearTimeout(SAVE_TIMER);
     if (IS_SAVING) return SAVING.then(saveNow);
-    IS_SAVING = true; SAVE_FROM = 0;
-    var at = EDITS, sent = NEW_F, id = CUR_JOB.id; NEW_F = {};
-    // Only what changed here goes up, so a draft the AI or a colleague saved a moment ago is never written over.
-    var body = body0(), had = CUR_JOB.version;
-    if (Object.keys(sent).length) body.fill = { f: sent };
+    giveIds();
+    // Only what changed here goes up. The server is told which version this window knows, and never lets older words over newer ones.
+    var body = body0(), had = CUR_JOB.version, id = CUR_JOB.id, at = EDITS;
+    if (Object.keys(body).length <= 3) { keepNow(); if (!OFF_AT) showStatus('Saved'); return Promise.resolve(); }
+    IS_SAVING = true; SAVE_FROM = 0; SENT_F = NEW_F; NEW_F = {};
     body = JSON.parse(JSON.stringify(body)); // as it is now, whatever is typed while it travels
     SAVING = api('PATCH', '/jobs/' + encodeURIComponent(id), body).then(function (u) {
-      IS_SAVING = false;
+      IS_SAVING = false; var sentF = SENT_F; SENT_F = {}; if (u.version > TOPV) TOPV = u.version;
+      // a value somebody else changed a moment earlier: whoever is still typing in it has the last word, otherwise theirs stays
+      (u.staleF || []).forEach(function (k) { if (!NEW_F[k] && sentF[k] && typingIn(k)) NEW_F[k] = sentF[k]; });
       if (!CUR_JOB || CUR_JOB.id !== id) return;
+      lineUp();
       // Keep working on the same job object: the buttons on the page hold on to it, and anything typed while this was
       // on its way stays and is saved next.
-      known(body);
-      if (u.version > had + 1 || (u.stale && u.stale.length)) { setTimeout(function () { checkRemoteUpdate(true, true); }, 0); return; }
+      var stale = u.stale || [], ok = { blocks: Object.assign({}, body.blocks || {}), state: body.state || {} }; stale.forEach(function (k) { delete ok.blocks[k]; });
+      if (body.address !== undefined) ok.address = body.address; if (body.slot_id !== undefined) ok.slot_id = body.slot_id;
+      known(ok);
+      if (u.version > had + 1 || stale.length || (u.staleF && u.staleF.length)) { showStatus('Saving…'); pull(); return; }
       ['version', 'updated_by', 'updated_at', 'docs', 'template_ver'].forEach(function (k) { CUR_JOB[k] = u[k]; });
       if (at === EDITS) CUR_JOB.fill = u.fill;
-      $('#ws-status').textContent = 'Saved';
-    }, function (e) { NEW_F = Object.assign(sent, NEW_F); $('#ws-status').textContent = 'Save failed'; toast('Save error: ' + e.message); IS_SAVING = false; });
+      keepNow(); showStatus(unsaved() ? 'Saving…' : 'Saved');
+    }, function (e) {
+      IS_SAVING = false; NEW_F = Object.assign(SENT_F, NEW_F); SENT_F = {}; if (!CUR_JOB || CUR_JOB.id !== id) return;
+      if (e.status === 404) { gone(); return; }
+      if (e.off || e.status === 409) { lineDown(e); clearTimeout(SAVE_TIMER); SAVE_TIMER = setTimeout(saveNow, Math.min(15000, 1000 * Math.pow(1.7, TRY))); return; }
+      keepNow(); showStatus('Not saved'); toast('Not saved: ' + e.message); clearTimeout(SAVE_TIMER); SAVE_TIMER = setTimeout(saveNow, 15000);
+    });
     return SAVING;
+  }
+  /* true when everything that was typed is on the server. For a download: asks for it at most this long */
+  function allSaved(ms) {
+    var end = Date.now() + (ms || 20000);
+    return (function go() { return saveNow().then(function () { if (!CUR_JOB || !unsaved()) return true; if (Date.now() > end) return false; return new Promise(function (ok) { setTimeout(ok, 500); }).then(go); }); })();
+  }
+  /* somebody deleted this job: say so, and leave the words on the screen */
+  function gone() {
+    if (!CUR_JOB || CUR_JOB.gone) return; CUR_JOB.gone = true; stopPoll(); clearTimeout(SAVE_TIMER); if (WV) { setView(false); WV.stop(); }
+    showStatus('Not saved'); netBar('This job has been deleted, so nothing more is saved here. Copy what you still need before you leave this page.');
   }
   /* closing the window straight after typing: the last words still go up */
   window.addEventListener('pagehide', function () {
-    if (!CUR_JOB || !unsaved()) return;
-    var body = body0(); if (Object.keys(NEW_F).length) body.fill = { f: NEW_F };
-    var t = JSON.stringify(body); if (t.length > 60000) { delete body.state; t = JSON.stringify(body); }
-    try { fetch(API_BASE + '/jobs/' + encodeURIComponent(CUR_JOB.id), { method: 'PATCH', keepalive: true, credentials: 'same-origin', headers: { 'requesttoken': reqToken(), 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: t }); } catch (e) {}
+    try { sessionStorage.setItem('strata:win', WIN); } catch (e) {}
+    if (!CUR_JOB || CUR_JOB.gone || $('#tab-workspace').hidden) return; keepNow();
+    var send = function (m, p, b) { try { fetch(API_BASE + '/jobs/' + encodeURIComponent(CUR_JOB.id) + p, { method: m, keepalive: true, credentials: 'same-origin', headers: { 'requesttoken': reqToken(), 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: b }).catch(function () {}); } catch (e) {} };
+    if (unsaved()) { giveIds(); var body = body0(), t = JSON.stringify(body); if (new Blob([t]).size > 60000 && body.state) { WKEYS.forEach(function (k) { delete body.state[k]; }); t = JSON.stringify(body); } if (new Blob([t]).size < 63000) send('PATCH', '', t); }
+    send('GET', '/version?win=' + WIN + '&do=bye');
   });
-  window.addEventListener('beforeunload', function (e) { if (CUR_JOB && (IS_SAVING || unsaved())) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', function (e) { if (CUR_JOB && !CUR_JOB.gone && !$('#tab-workspace').hidden && (IS_SAVING || unsaved() || (PH && PH.pending()))) { e.preventDefault(); e.returnValue = ''; } });
+  /* leaving a job inside Strata */
+  function leaveJob() {
+    if (!CUR_JOB) return; if (WV) { if (WV.running()) WV.sync(); setView(false); } saveNow(); if (WV) WV.stop(); stopPoll(); hold([]);
+    api('GET', '/jobs/' + encodeURIComponent(CUR_JOB.id) + '/version?win=' + WIN + '&do=bye').catch(function () {}); LEAD = false; netBar('');
+  }
   $('#ws-addr').addEventListener('change', function () {
     if (!CUR_JOB) return;
-    var val = this.value.trim();
-    CUR_JOB.address = val;
+    var val = this.value.trim(); if (val === (CUR_JOB.address || '')) return; pushUndo(true);
+    CUR_JOB.address = val; if (!val) { emptyVal('address'); return; }
     if (val) {
       CUR_JOB.fill = CUR_JOB.fill || {}; CUR_JOB.fill.f = CUR_JOB.fill.f || {};
       CUR_JOB.fill.f.address = { v: val, c: 'g' };
@@ -1936,42 +2130,142 @@
   $('#ws-slot').addEventListener('change', function () {
     if (!CUR_JOB) return;
     if (WV) { setView(false); WV.stop(); }
-    var done = function () { CUR_JOB.state.wb = {}; CUR_JOB.state.wv = {}; CUR_JOB.state.wl = {}; CUR_JOB.state.wkey = ''; jobTpl(CUR_JOB).then(function () { renderWorkspace(false); if (WV) WV.start(); }); };
+    var done = function () { CUR_JOB.state.wb = {}; CUR_JOB.state.wv = {}; CUR_JOB.state.wl = {}; CUR_JOB.state.wd = {}; CUR_JOB.state.wkey = ''; jobTpl(CUR_JOB).then(function () { renderWorkspace(false); if (WV && LEAD) WV.start(); }); };
     CUR_JOB.slot_id = $('#ws-slot').value; saveNow().then(done, done);
   });
   $('#ws-back').addEventListener('click', function () { showTab('jobs'); });
   $('#ws-copy-id').addEventListener('click', function () { if (CUR_JOB) copyStr(CUR_JOB.id, 'Copied Job ID: ' + CUR_JOB.id); });
 
-  /* the section the cursor is in stays as it is here, so what is remembered about its lines has to stay too */
-  function keepMine(mine, fresh) {
-    var ed = document.activeElement && document.activeElement.closest && document.activeElement.closest('#page .ed[data-k]'), k = ed && ed.dataset.k, a = mine.state || {}, b = fresh.state = fresh.state || {};
-    if (!k || !a.wb) return;
-    b.wb = b.wb && !Array.isArray(b.wb) ? b.wb : {}; b.wl = b.wl && !Array.isArray(b.wl) ? b.wl : {};
-    Object.keys(b.wb).forEach(function (id) { if (b.wb[id][2] === k) { delete b.wb[id]; delete b.wl[id]; } });
-    Object.keys(a.wb).forEach(function (id) { if (a.wb[id][2] === k) { b.wb[id] = a.wb[id]; if (a.wl && a.wl[id]) b.wl[id] = a.wl[id]; } });
-  }
-  /* somebody typing is never interrupted: what others changed is shown at the next pause */
-  var TYPED = 0, waitR = 0;
+  // ---- What others and the AI change ----
+  /* The job as the server has it, put together with what this window has not saved yet. Somebody typing is never interrupted:
+     what others changed is shown at the next pause. */
+  var TYPED = 0, TOPV = 0, PULLING = null, DOCS_SIG = '';
   pageEl.addEventListener('keydown', function () { TYPED = Date.now(); }, true);
-  function checkRemoteUpdate(force, quiet) {
-    if (!CUR_JOB || IS_SAVING || (PH && PH.busy())) return;
-    if (Date.now() - TYPED < 1500) { if (force) { clearTimeout(waitR); waitR = setTimeout(function () { checkRemoteUpdate(true, quiet); }, 1600); } return; }
-    var EDITS0 = EDITS;
-    api('GET', '/jobs/' + encodeURIComponent(CUR_JOB.id) + '/version').then(function (v) {
-      if (force || (v && v.version > CUR_JOB.version)) {
-        api('GET', '/jobs/' + encodeURIComponent(CUR_JOB.id)).then(function (fresh) {
-          if (IS_SAVING || (EDITS !== EDITS0 && !force)) return;
-          if (Date.now() - TYPED < 1200 || CUR_JOB.id !== fresh.id) { if (force) checkRemoteUpdate(true, quiet); return; }
-          // something here is not saved yet: that goes up first, so that drawing the page again never takes it away
-          if (unsaved()) { saveNow().then(function () { setTimeout(function () { checkRemoteUpdate(true, quiet); }, 300); }); return; }
-          return jobTpl(fresh).then(function () { if (IS_SAVING || (EDITS !== EDITS0 && !force)) return; if (unsaved()) { checkRemoteUpdate(true, quiet); return; } PREV_F = (CUR_JOB.fill && CUR_JOB.fill.f) || null; keepMine(CUR_JOB, fresh); var was = snapJob(); CUR_JOB = fresh; rebase(was, snapJob()); known(fresh, true); REMOTE = true; renderWorkspace(true); if (!quiet && fresh.updated_by !== ME) toast('Updated by ' + fresh.updated_by); });
-        });
-      }
-    }, function () {});
+  pageEl.addEventListener('input', function () { TYPED = Date.now(); }, true);
+  $('#st-struct-ed').addEventListener('keydown', function () { TYPED = Date.now(); }, true);
+  function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+  function pull() {
+    if (PULLING) return PULLING; if (!CUR_JOB) return Promise.resolve(); var id = CUR_JOB.id, t0 = Date.now();
+    var go = function () {
+      if (!CUR_JOB || CUR_JOB.id !== id) return null;
+      return api('GET', '/jobs/' + encodeURIComponent(id)).then(jobTpl).then(function (fresh) {
+        if (!CUR_JOB || CUR_JOB.id !== id) return null;
+        if (fresh.version < TOPV) return wait(100).then(go); // asked for before our own last save arrived: too old to put anything together with
+        // a save on its way, a window with photographs open, or typing: a moment later, with the job as it is then
+        if (IS_SAVING) return SAVING.then(go);
+        // somebody who writes on and on does not hold it up for longer than a few seconds: the cursor stays where it is
+        var early = function () { var gap = Date.now() - TYPED, all = Date.now() - t0; return (PH && PH.busy()) || COMPOSING || gap < (all < 2500 ? 1000 : all < 4500 ? 160 : 0); };
+        if (early()) return wait(120).then(function again() { return early() ? wait(120).then(again) : go(); });
+        absorb(fresh); return null;
+      });
+    };
+    return PULLING = go().then(function () { PULLING = null; }, function (e) { PULLING = null; if (e.status === 404) gone(); });
   }
-  function startPoll() { stopPoll(); POLL_TIMER = setInterval(function () { checkRemoteUpdate(false); }, 4000); }
-  function stopPoll() { clearInterval(POLL_TIMER); POLL_TIMER = 0; }
-  $('#ws-refresh').addEventListener('click', function () { checkRemoteUpdate(true); });
+  var COMPOSING = false; pageEl.addEventListener('compositionstart', function () { COMPOSING = true; }); pageEl.addEventListener('compositionend', function () { COMPOSING = false; });
+  /* lines added further up must not push away what is being read or written here */
+  function holdSpot() {
+    var top = $('.ws-bar').getBoundingClientRect().bottom, a = caretEl(), p = a && a.closest && a.closest('#page .ed p,#page .ed h3'), r = p && p.getBoundingClientRect(); if (!r || r.bottom < top || r.top > window.innerHeight) p = $$('.ed p,.ed h3', pageEl).filter(function (x) { return x.getBoundingClientRect().top >= top; })[0];
+    if (!p) return function () {}; var y = p.getBoundingClientRect().top, s = p.dataset.pid ? '[data-pid="' + p.dataset.pid + '"]' : p.dataset.wp != null ? '[data-wp="' + p.dataset.wp + '"]' : '';
+    return function () { var q = s && $(s, pageEl); if (q && q.getClientRects().length) $('.st-main').scrollTop += q.getBoundingClientRect().top - y; };
+  }
+  function look1(j) { var s = Object.assign({}, j.state); WKEYS.concat(['rv', 'ai']).forEach(function (k) { delete s[k]; }); return JSON.stringify([j.address, j.slot_id, j.template_ver, j.blocks, s, j.fill, j.docs]); }
+  function absorb(fresh) {
+    var S = window.StrataSync, lost = [], was = snapJob(), old = CUR_JOB, before = look1(old), mine = changedIn('blocks'), run = WV && WV.running(), had = JSON.parse(JSON.stringify({ blocks: fresh.blocks, state: fresh.state })), keepF = Object.assign({}, NEW_F);
+    had.address = fresh.address; had.slot_id = fresh.slot_id;
+    fresh.blocks = fresh.blocks && !Array.isArray(fresh.blocks) ? fresh.blocks : {}; fresh.state = fresh.state || {};
+    var pj = [KNOWN.state.pho, JSON.stringify((old.state || {}).pho), JSON.stringify(fresh.state.pho)], twoPho = !!(pj[1] && pj[2] && pj[1] !== pj[0] && pj[2] !== pj[0] && pj[1] !== pj[2]); // both changed the photographs
+    // values first: each has one wording now, so the sentences around it can be put together without tripping over it
+    // observations and photo rows are written from the photographs window: when two people changed them, they are written again from what both had there
+    var lostPho = [], phoOn = !!(fresh.state.pho && fresh.state.pho.applied) || !!((old.state || {}).pho && old.state.pho.applied); if (phoOn) ['obs', 'app-a'].forEach(function (k) { if (mine[k] !== undefined && fresh.blocks[k] !== undefined && JSON.stringify(fresh.blocks[k]) !== KNOWN.blocks[k]) twoPho = true; });
+    var fo = (old.fill && old.fill.f) || {}, fn = (fresh.fill && fresh.fill.f) || {}, now1 = {}; Object.keys(fn).concat(Object.keys(keepF)).forEach(function (k) { var x = keepF[k] || fn[k], y = fo[k], z = fn[k]; if (x && x.v != null && String(x.v) !== '' && ((y && y.v !== x.v) || (z && z.v !== x.v))) now1[k] = x; });
+    var even = function (h) { if (!Object.keys(now1).length || typeof h !== 'string') return h; var t = document.createElement('template'), did = false; t.innerHTML = h; t.content.querySelectorAll('.v[data-f]').forEach(function (v) { var x = now1[v.dataset.f]; if (!x || v.textContent === String(x.v) || isGap(v.textContent) || v.querySelector('br')) return; v.textContent = String(x.v); did = true; }); return did ? t.innerHTML : h; };
+    Object.keys(mine).forEach(function (k) { fresh.blocks[k] = fresh.blocks[k] === undefined ? mine[k] : S.section(even(KNOWN.blocks[k] ? JSON.parse(KNOWN.blocks[k]) : null), even(mine[k]), even(fresh.blocks[k]), /^(obs|app-a)$/.test(k) ? lostPho : lost); });
+    Object.keys(old.state || {}).forEach(function (k) {
+      if (THEIRS.indexOf(k) >= 0 || old.state[k] === undefined) return;
+      if (WKEYS.indexOf(k) >= 0) { if (run) fresh.state[k] = old.state[k]; return; } // only the window with the Word file knows about these
+      var j = JSON.stringify(old.state[k]); if (j === KNOWN.state[k]) return;
+      fresh.state[k] = S.value(KNOWN.state[k] ? JSON.parse(KNOWN.state[k]) : null, old.state[k], fresh.state[k]);
+    });
+    if ((old.address || '') !== KNOWN.address) fresh.address = old.address;
+    if (old.slot_id !== KNOWN.slot) fresh.slot_id = old.slot_id;
+    if (Object.keys(keepF).length) { fresh.fill = fresh.fill && !Array.isArray(fresh.fill) ? fresh.fill : {}; fresh.fill.f = Object.assign({}, fresh.fill.f, keepF); }
+    PREV_F = (old.fill && old.fill.f) || null; CUR_JOB = fresh; known(had, true);
+    var same = before === look1(fresh);
+    if (same) { PREV_F = null; ['version', 'updated_by', 'updated_at', 'docs', 'template_ver'].forEach(function (k) { old[k] = fresh[k]; }); old.state = old.state || {}; if (!run) WKEYS.forEach(function (k) { if (fresh.state[k] !== undefined) old.state[k] = fresh.state[k]; }); THEIRS.forEach(function (k) { if (fresh.state[k] !== undefined) old.state[k] = fresh.state[k]; }); CUR_JOB = old; if (WV) WV.rendered(true); }
+    else { rebase(was, snapJob()); REMOTE = true; var spot = holdSpot(); renderWorkspace(true); spot(); if (fresh.updated_by !== ME && !PEOPLE.length) toast('Updated by ' + fresh.updated_by); }
+    if (twoPho && PH) PH.again();
+    if (lostPho.length) { var there = cleanText(($('.ed[data-k="obs"]', pageEl) || {}).textContent || '') + ' ' + cleanText(($('.ed[data-k="app-a"]', pageEl) || {}).textContent || ''); lostPho.forEach(function (t) { t = cleanText(t).replace(/\s*\[[\d\s,–-]+\]\.?$/, ''); if (t && !/Photograph\s*\d+\s*:/.test(t) && there.indexOf(t.replace(/\.$/, '')) < 0) lost.push(t); }); }
+    // the drawer with the structure notes, when it is open
+    var sd = $('#st-struct-ed'); if (!$('#st-struct-drawer').hidden && typeof CUR_JOB.blocks.disc_step1 === 'string' && sd.innerHTML !== CUR_JOB.blocks.disc_step1) { var sf = sd.contains(document.activeElement) || document.activeElement === sd, sc = sf ? caretIn(sd) : null, st0 = sd.scrollTop; sd.innerHTML = CUR_JOB.blocks.disc_step1; if (sc) putCaret(sd, sc); sd.scrollTop = st0; }
+    if (lost.length) sayLost(lost, fresh.updated_by);
+    if (unsaved()) scheduleSave(); else { keepNow(); if (!OFF_AT) showStatus('Saved'); }
+  }
+  /* two people changed the very same words: the ones saved first stay, the others are offered here */
+  function sayLost(l, who) {
+    l = l.map(function (t) { return String(t || '').trim(); }).filter(Boolean); if (!l.length) return;
+    openModal('The same words were changed twice', '<p>' + esc(who && who !== ME ? who : 'Somebody') + ' changed the same words at the same time, and that version was saved first. This is what you had:</p>' + l.map(function (t, i) { return '<blockquote class="lost">' + esc(t) + '</blockquote><button type="button" class="st-btn sm js-lost" data-i="' + i + '">Copy my version</button>'; }).join(''));
+    $$('.js-lost', $('#st-modal-body')).forEach(function (b) { b.addEventListener('click', function () { copyStr(l[+b.dataset.i], 'Copied. Paste it where you want it'); }); });
+  }
+
+  // ---- Who else is here, and which window looks after the Word file ----
+  var PEOPLE = [], LEAD = false, BEATS = 0, BEATING = false, NEXT_DO = '', HANDING = false, WISH = null, WISH_T = 0, BUSY = 0; // BUSY: a finished file is being made here
+  function myLine() {
+    if (!document.hasFocus() || (WV && WV.active())) return ''; var a = document.activeElement, q = window.getSelection(); if (!a || !a.closest('#page .ed[data-k]') || !q || !q.anchorNode || Date.now() - TYPED > 25000) return '';
+    var n = q.anchorNode.nodeType === 1 ? q.anchorNode : q.anchorNode.parentElement, p = n && n.closest('#page p,#page h3'); return p ? p.dataset.pid || (p.dataset.wp != null ? 'w' + p.dataset.wp : '') : '';
+  }
+  function beat(what) {
+    if (!CUR_JOB || CUR_JOB.gone) return Promise.resolve(null); if (BEATING && !what) return BEATING;
+    var id = CUR_JOB.id, d = what || '', docs = BEATS++ % 6 === 5;
+    return BEATING = api('GET', '/jobs/' + encodeURIComponent(id) + '/version?win=' + WIN + '&at=' + encodeURIComponent(myLine()) + '&front=' + (WV && WV.active() ? 1 : BUSY ? 2 : 0) + (docs ? '&docs=1' : '') + (d ? '&do=' + d : '')).then(function (v) {
+      BEATING = false; if (!CUR_JOB || CUR_JOB.id !== id) return null;
+      if (OFF_AT) { lineUp(); saveNow(); }
+      hold(v.people || []);
+      if (v.version > CUR_JOB.version && !IS_SAVING) pull();
+      if (v.wait && WISH) WISH_T = Date.now();
+      if (v.docs) { if (DOCS_SIG && DOCS_SIG !== v.docs) api('GET', '/jobs/' + encodeURIComponent(id)).then(function (j) { if (CUR_JOB && CUR_JOB.id === id) { CUR_JOB.docs = j.docs; renderJobDocs(); } }, function () {}); DOCS_SIG = v.docs; }
+      if (WV) {
+        if (v.lead && !LEAD) { LEAD = true; WV.start(); } else if (!v.lead && LEAD) { LEAD = false; if (WV.active()) setView(false); WV.stop(); }
+        else if (v.lead && !WV.running()) WV.start();
+        if (v.ask && !HANDING && !BUSY) handOver();
+      }
+      return v;
+    }, function (e) { BEATING = false; if (!CUR_JOB || CUR_JOB.id !== id) return null; if (e.status === 404) gone(); else if (e.off) lineDown(e); return null; });
+  }
+  /* another window needs the Word file: everything typed goes in, then it gets it */
+  function handOver() {
+    HANDING = true; var end = function () { HANDING = false; if (!CUR_JOB || (WV && WV.active())) return; WV.stop(); LEAD = false; beat('give'); };
+    Promise.race([WV.settle(), wait(9000)]).then(end, end);
+  }
+  /* this window needs the Word file itself: for Word View or a finished report */
+  function getLead() {
+    if (LEAD) return Promise.resolve(); if (WISH) return WISH; var t0 = WISH_T = Date.now(), said = false;
+    var go = function () { return beat('want').then(function (v) { if (LEAD) return null; if (v && v.busy) throw new Error(v.busy + ' is working in Word View. Ask ' + v.busy.split(' ')[0] + ' to go back to Simplified View first.'); if (!v && Date.now() - t0 > 4000 || Date.now() - WISH_T > 40000) throw new Error('No connection to the Word file. Try again in a moment.'); if (!said && Date.now() - t0 > 900) { said = true; toast('Getting the Word file from the other window…'); } return wait(800).then(go); }); };
+    WISH = go(); WISH.then(function () { WISH = null; }, function () { WISH = null; }); return WISH;
+  }
+  /* the line somebody else is typing in is theirs for that moment. Marked with a style of its own, so nothing of it is saved in the text */
+  var HELD = {}, heldCss = document.createElement('style'); document.head.appendChild(heldCss);
+  function hold(l) {
+    PEOPLE = l; var css = '', me = myLine(), n = {}, first = HELD; HELD = {}; // who was in the line first keeps it, also when the other one has put the cursor there
+    l.forEach(function (x) {
+      n[x.uid] = x; if (!x.at || (x.at === me && !first[x.at]) || !/^[\w]+$/.test(x.at)) return; HELD[x.at] = x.name;
+      var sel = '#strata-root #page ' + (x.at[0] === 'w' ? '[data-wp="' + x.at.slice(1) + '"]:not([data-pid])' : '[data-pid="' + x.at + '"]'), nm = String(x.name).replace(/["\\\n<]/g, ' ');
+      css += sel + '{position:relative;outline:1.5px solid #c98a12;outline-offset:3px;border-radius:2px}' + sel + '::after{content:"' + nm + ' is typing here";position:absolute;right:0;top:-17px;padding:0 6px;font:600 11px/16px system-ui,sans-serif;text-indent:0;color:#1b1400;background:#f0b429;border-radius:3px;pointer-events:none;z-index:4}';
+    });
+    if (heldCss.textContent !== css) heldCss.textContent = css;
+    var b = $('#ws-people'); if (!b) return; var ks = Object.keys(n);
+    b.hidden = !l.length; b.innerHTML = ks.slice(0, 5).map(function (k) { var x = n[k], t = x.name + (k === ME ? ' (another window)' : '') + (x.word ? ' is in Word View' : ' is in this job'); return '<span title="' + esc(t) + '" aria-label="' + esc(t) + '">' + esc(x.name.split(/\s+/).map(function (w) { return w[0]; }).slice(0, 2).join('').toUpperCase()) + '</span>'; }).join('');
+  }
+  function heldBy(p) { return p && (HELD[p.dataset.pid] || HELD[p.dataset.wp != null && !p.dataset.pid ? 'w' + p.dataset.wp : '']); }
+  pageEl.addEventListener('beforeinput', function (e) {
+    if (!Object.keys(HELD).length) return; var who = '', rs = e.getTargetRanges ? Array.from(e.getTargetRanges()) : [], r = document.createRange();
+    $$('p,h3', pageEl).some(function (p) { var h = heldBy(p); if (!h) return false; r.selectNodeContents(p); if (rs.some(function (g) { return r.comparePoint(g.startContainer, g.startOffset) <= 0 && r.comparePoint(g.endContainer, g.endOffset) >= 0; })) who = h; return !!who; });
+    if (who) { e.preventDefault(); e.stopImmediatePropagation(); toast(who + ' is typing in this line. You can write here in a moment.'); }
+  }, true);
+  var POLLS = 0;
+  function startPoll() { stopPoll(); BEATS = 0; var me = ++POLLS; (function go() { beat().then(function () { if (POLLS !== me || !CUR_JOB || CUR_JOB.gone) return; POLL_TIMER = setTimeout(go, OFF_AT ? 3000 : PEOPLE.length ? 1300 : 4000); }); })(); }
+  function stopPoll() { POLLS++; clearTimeout(POLL_TIMER); POLL_TIMER = 0; }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && CUR_JOB && !$('#tab-workspace').hidden) beat(); });
+  $('#ws-refresh').addEventListener('click', function () { TYPED = 0; saveNow().then(pull).then(function () { if (!OFF_AT) toast('Up to date'); }); });
 
   // Floating Documents popover (anchored cleanly below Documents button) + Inline Preview
   function previewDoc(d) {
@@ -2113,9 +2407,9 @@
   }
   function finishWord(toCard) {
     $('#ws-status').textContent = toCard ? 'Saving to the card…' : 'Getting the Word file…';
-    WV.finish(toCard).then(function (r) {
-      if (toCard) { toast('Saved on the Deck card: ' + r.name); var id = CUR_JOB.id; api('GET', '/jobs/' + encodeURIComponent(id)).then(function (j) { if (CUR_JOB && CUR_JOB.id === id) { CUR_JOB.docs = j.docs; renderJobDocs(); } }, function () {}); } else saveBlob(r, wordName());
-      $('#ws-status').textContent = toCard ? 'On the card' : 'Word file downloaded';
+    return WV.finish(toCard).then(function (r) {
+      if (toCard) { toast(r.loose ? 'Saved in the card’s folder: ' + r.name + '. It shows on the card at the next change there.' : 'Saved on the Deck card: ' + r.name); var id = CUR_JOB.id; api('GET', '/jobs/' + encodeURIComponent(id)).then(function (j) { if (CUR_JOB && CUR_JOB.id === id) { CUR_JOB.docs = j.docs; renderJobDocs(); } }, function () {}); } else saveBlob(r, wordName());
+      $('#ws-status').textContent = toCard ? 'On the card' : 'Word file downloaded'; if (!toCard) toast('Word file downloaded. Page numbers in the contents list are counted by the editor here; in Word, click the list and press F9 to count them again.');
       var l = WV.apart(), miss = PH ? PH.missing() : [];
       var gaps = miss.length ? '<p>These pictures are not in the report yet:</p><ul>' + miss.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '';
       if (!l.length && gaps) openModal('Before you send it', gaps);
@@ -2123,16 +2417,26 @@
     }, function (e) { $('#ws-status').textContent = 'Not finished'; toast(e.message); });
   }
   /* the last look at the finished report: what Strata finds by itself, and what the assistant found */
-  function whenWord(run, busy) {
+  function whenWord(run, busy, bad) {
+    $('#ws-status').textContent = busy; bad = bad || function () {};
+    allSaved(15000).then(function (ok) { if (!ok) throw new Error(OFF_WHY && OFF_WHY.out ? 'You are signed out, so the last changes are not in the report yet. Sign in in another tab and try again.' : 'There is no connection at the moment, so the last changes are not in the report yet. Try again when it is back.'); return getLead(); }).then(function () { BUSY++; var free1 = function () { BUSY = Math.max(0, BUSY - 1); }; setTimeout(free1, 420000); whenWord1(function () { var r = run(); (r && r.then ? r.then(free1, free1) : free1()); }, busy, function (m) { free1(); bad(m); }); }).catch(function (e) { showStatus(OFF_AT ? 'No connection' : 'Not finished'); toast(e.message); bad(e.message); });
+  }
+  function whenWord1(run, busy, bad) {
     WV.start(); $('#ws-status').textContent = busy;
     var id = CUR_JOB.id, n = 0, t = setInterval(function () {
       if (!CUR_JOB || CUR_JOB.id !== id || !WV.running()) { clearInterval(t); return; }
       if (WV.isReady()) { clearInterval(t); WV.sync().then(run); }
-      else if (++n > 240 || WV.failed()) { clearInterval(t); $('#ws-status').textContent = 'Not finished'; toast(WV.failed() || 'The Word layer did not open in time. Try again.'); }
+      else if (++n > 360 || (WV.failed() && n > 60)) { clearInterval(t); $('#ws-status').textContent = 'Not finished'; toast(WV.failed() || 'The Word layer did not open in time. Try again.'); bad(WV.failed() || 'The Word file did not open in time. Try again.'); }
     }, 250);
   }
+  /* click on a finding: the window closes and the line is shown */
+  $('#st-modal-body').addEventListener('click', goFinding); $('#st-modal-body').addEventListener('keydown', function (e) { if (e.key === 'Enter') goFinding(e); });
+  function goFinding(e) {
+    var li = e.target.closest && e.target.closest('li.go'); if (!li) return; var id = li.dataset.pid, el = id === 'cover' ? $('.cover .v.r', pageEl) || $('.cover', pageEl) : $('[data-pid="' + CSS.escape(id) + '"]', pageEl) || (WV && WV.find(id)); if (!el) { toast('This line is only in the Word file'); return; }
+    $('#st-modal-close').click(); if (WV && WV.active()) setView(false); setTimeout(function () { el.scrollIntoView({ block: 'center' }); point(el.closest('p,h3,tr,.ttl') || el); }, 60);
+  }
   function showReview() {
-    var row = function (x) { return '<li class="' + (x.level === 'look' ? 'look' : 'fix') + '">' + (x.where ? '<b>' + esc(x.where) + '</b> ' : '') + esc(x.what) + (x.fix ? '<small>' + esc(x.fix) + '</small>' : '') + '</li>'; };
+    var row = function (x) { return '<li class="' + (x.level === 'look' ? 'look' : 'fix') + (x.pid || x.where === 'Cover' ? ' go" tabindex="0" role="button" title="Go to this line" data-pid="' + esc(x.pid || 'cover') : '') + '">' + (x.where ? '<b>' + esc(x.where) + '</b> ' : '') + esc(x.what) + (x.fix ? '<small>' + esc(x.fix) + '</small>' : '') + '</li>'; };
     var part = function (t, l) { return l.length ? '<h4>' + t + '</h4><ul class="rv">' + l.map(row).join('') + '</ul>' : ''; };
     var both = function (l) { return part('Fix before sending', l.filter(function (x) { return x.level !== 'look'; })) + part('Worth a look', l.filter(function (x) { return x.level === 'look'; })); };
     openModal('Final review', '<p class="st-sub" id="rv-own">Reading the finished report…</p><div id="rv-ai"></div>', true);
@@ -2141,12 +2445,12 @@
       '<p class="st-sub">Logic, photographs and layout are read by the Analysis Module. ' + (c && c.t ? 'For a new review, paste' : 'Paste') + ' this into the chat: <button type="button" class="st-btn sm" id="rv-copy">' + esc(say) + '</button></p>';
     $('#rv-copy').addEventListener('click', function () { navigator.clipboard.writeText(say).then(function () { toast('Copied for the chat'); }, function () {}); });
     whenWord(function () {
-      WV.finish('review').then(function (r) {
+      return WV.finish('review').then(function (r) {
         $('#ws-status').textContent = 'Synced'; var el = $('#rv-own'); if (!el) return;
         var gaps = (PH ? PH.missing() : []).filter(function (t) { return !/^Photograph/.test(t); }).map(function (t) { return { level: 'fix', where: '', what: 'No picture yet: ' + t }; });
         el.outerHTML = '<h3>Checked by Strata</h3>' + (r.notes || []).map(function (t) { return '<p class="st-sub">' + esc(t) + '</p>'; }).join('') + (both(r.checks.concat(gaps)) || '<p>Nothing left over, missing or out of place.</p>');
       }, function (e) { $('#ws-status').textContent = 'Not finished'; var el = $('#rv-own'); if (el) el.textContent = e.message; });
-    }, 'Reading the finished report…');
+    }, 'Reading the finished report…', function (m) { var el = $('#rv-own'); if (el) el.textContent = m; });
   }
   function showChanges() {
     openModal('Changes written to the Word file', '<p class="st-sub">Saving what was typed…</p>', true);
@@ -2155,12 +2459,7 @@
   function runExportWord() {
     if (WV && CUR_JOB) {
       // the job has its own Word file: once it is in step with the page, hand that one over
-      WV.start(); $('#ws-status').textContent = 'Getting the Word file…';
-      var id = CUR_JOB.id, n = 0, t = setInterval(function () {
-        if (!CUR_JOB || CUR_JOB.id !== id || !WV.running()) { clearInterval(t); return; }
-        if (WV.isReady()) { clearInterval(t); WV.sync().then(function () { finishWord(false); }); }
-        else if (++n > 240 || WV.failed()) { clearInterval(t); $('#ws-status').textContent = 'Not finished'; toast(WV.failed() || 'The Word layer did not open in time. Try again.'); }
-      }, 250);
+      whenWord(function () { return finishWord(false); }, 'Getting the Word file…');
       return;
     }
     if (!CUR_JOB || !CUR_TPL || !CUR_TPL.processed) { toast('Select a synced template first'); return; }
@@ -2182,21 +2481,21 @@
     var m = $('#st-menu');
     m.innerHTML = '<div class="mh">Export Report</div>' +
       '<button type="button" id="m-exp-word"><strong>' + (WV ? 'Download Word file (.docx)' : 'Export Word (.docx)') + '</strong></button>' +
-      (WV && WV.isReady() && CUR_JOB.card_id ? '<button type="button" id="m-exp-card">Save Word file to the Deck card</button>' : '') +
+      (WV && CUR_JOB.card_id ? '<button type="button" id="m-exp-card">Save Word file to the Deck card</button>' : '') +
       (WV ? '<button type="button" id="m-exp-review">Final review</button>' : '') +
-      (WV && WV.isReady() ? '<button type="button" id="m-exp-log">See every change</button><button type="button" id="m-exp-new">Start again from the template…</button>' : '') +
+      (WV ? '<button type="button" id="m-exp-log">See every change</button><button type="button" id="m-exp-new">Start again from the template…</button>' : '') +
       '<div class="mh">Offline Save File</div>' +
       '<button type="button" id="m-exp-save">Export Save (.save.json)</button>' +
       '<button type="button" id="m-imp-save">Load Save (.save.json)</button>';
     var r = this.getBoundingClientRect();
     m.style.left = Math.max(12, r.right - 220) + 'px'; m.style.top = (r.bottom + 6) + 'px'; m.hidden = false;
     $('#m-exp-word', m).addEventListener('click', function () { m.hidden = true; runExportWord(); });
-    if ($('#m-exp-card', m)) $('#m-exp-card', m).addEventListener('click', function () { m.hidden = true; finishWord(true); });
+    if ($('#m-exp-card', m)) $('#m-exp-card', m).addEventListener('click', function () { m.hidden = true; whenWord(function () { return finishWord(true); }, 'Saving to the card…'); });
     if ($('#m-exp-review', m)) $('#m-exp-review', m).addEventListener('click', function () { m.hidden = true; showReview(); });
-    if ($('#m-exp-log', m)) $('#m-exp-log', m).addEventListener('click', function () { m.hidden = true; showChanges(); });
+    if ($('#m-exp-log', m)) $('#m-exp-log', m).addEventListener('click', function () { m.hidden = true; whenWord(showChanges, 'Reading the changes…'); });
     if ($('#m-exp-new', m)) $('#m-exp-new', m).addEventListener('click', function () {
       m.hidden = true;
-      if (confirm('Make this job’s Word file again from the firm’s template? Wording, values, pictures and marks shown in Strata carry over. Formatting and anything else added only in Word do not.')) WV.reset().catch(function (e) { toast(e.message); });
+      if (confirm('Make this job’s Word file again from the firm’s template? Wording, values, pictures and marks shown in Strata carry over. Formatting and anything else added only in Word do not.')) getLead().then(function () { return WV.reset(); }).catch(function (e) { toast(e.message); });
     });
     $('#m-exp-save', m).addEventListener('click', function () {
       m.hidden = true;
@@ -2212,7 +2511,7 @@
         var f = inp.files && inp.files[0]; if (!f) return;
         f.text().then(function (t) {
           api('PATCH', '/jobs/' + encodeURIComponent(CUR_JOB.id), { patch: JSON.parse(t), updated_by: 'Save File Import' }).then(function (u) {
-            CUR_JOB = u; known(u, true); REMOTE = true; renderWorkspace(false); toast('Save File loaded');
+            CUR_JOB = u; NEW_F = {}; known(u, true); REMOTE = true; renderWorkspace(false); toast('Save File loaded');
           });
         }).catch(function () { toast('Invalid .save.json file'); });
       });
@@ -2273,11 +2572,11 @@
     WV = window.StrataWordView({
       $: $, $$: $$, page: pageEl, esc: esc, api: api, toast: toast,
       job: function () { return CUR_JOB; }, tpl: function () { return CUR_TPL; },
-      scheduleSave: function () { FROM_WV = true; try { scheduleSave(); } finally { FROM_WV = false; } }, saveNow: saveNow,
-      status: function (t) { if (!IS_SAVING && !(/^(Synced|Saved)$/.test(t) && unsaved())) $('#ws-status').textContent = t; },
+      scheduleSave: function () { FROM_WV = true; try { scheduleSave(); } finally { FROM_WV = false; } }, saveNow: saveNow, allSaved: allSaved, offline: function () { return !!OFF_AT; },
+      status: function (t) { if (!IS_SAVING && !OFF_AT && !(/^(Synced|Saved)$/.test(t) && unsaved())) $('#ws-status').textContent = t; },
       showHoverCard: function (v) { if (!isCardZooming()) { clearTimeout(cardHideT); showHoverCard(v); } }, closeCard: closeCard, scheduleCardHide: scheduleCardHide,
       closeMenus: function () { $('#st-menu').hidden = true; $('#ws-docs-drawer').hidden = true; },
-      pristine: pristine, echo: echo, updateCounts: updateCounts, choices: choicesFor, copySection: copySectionRich,
+      updateCounts: updateCounts, choices: choicesFor, copySection: copySectionRich,
       setFill: function (k, f) { CUR_JOB.fill = CUR_JOB.fill || {}; CUR_JOB.fill.f = CUR_JOB.fill.f && !Array.isArray(CUR_JOB.fill.f) ? CUR_JOB.fill.f : {}; CUR_JOB.fill.f[k] = f; NEW_F[k] = f; },
       photoRows: function (idOf) { return PH ? PH.rows(idOf) : []; }, ownPics: function (idOf, headOf) { return PH ? PH.ownPics(idOf, headOf) : []; }, titles: titles, setTitle: setTitle,
       setAddress: function (a) { CUR_JOB.address = a; $('#ws-addr').value = a; },
@@ -2288,10 +2587,10 @@
     });
     WV.warm(root.dataset.wordUrl || '');
     peek.innerHTML = LAYERS + '<span>Word View</span>'; peek.hidden = false;
-    peek.addEventListener('click', function () { setView(!WV.active()); });
+    peek.addEventListener('click', function () { if (WV.active()) { setView(false); return; } getLead().then(function () { return setView(true); }, function (e) { toast(e.message); }); });
     fitWord(); window.addEventListener('resize', fitWord);
     if (window.ResizeObserver) { var ro = new ResizeObserver(fitWord); ro.observe(mainEl); ro.observe($('.ws-bar')); }
-    window.StrataDebug = function () { return WV.debug(); };
+    window.StrataDebug = function () { return Object.assign(WV.debug(), { unsaved: unsaved(), saving: IS_SAVING, off: !!OFF_AT, lead: LEAD, people: PEOPLE.length, held: Object.keys(HELD), version: CUR_JOB && CUR_JOB.version, open: changedIn('state') }); };
   }
 
   // how much of the top the bar takes: it wraps onto two lines in a narrow window
@@ -2302,7 +2601,8 @@
   if (window.StrataPhotos) PH = window.StrataPhotos({
     drawMark: function (L, W, k) { return drawMark(L, W, k, (CUR_TPL && CUR_TPL.processed && CUR_TPL.processed.wordmap && CUR_TPL.processed.wordmap.gshape) || {}); },
     $: $, $$: $$, page: pageEl, root: root, esc: esc, api: api, base: API_BASE, toast: toast, clean: cleanText, text: function (p) { return window.StrataWord.pageText(p); },
-    job: function () { return CUR_JOB; }, pushUndo: pushUndo, save: scheduleSave, redraw: function () { initFigures(pageEl); PH.render(); }, forget: function (ps) { if (WV) WV.forget(ps); }
+    job: function () { return CUR_JOB; }, pushUndo: pushUndo, save: scheduleSave, redraw: function () { initFigures(pageEl); PH.render(); },
+    fresh: function () { return Promise.race([saveNow().then(pull), wait(OFF_AT ? 0 : 6000)]).catch(function () {}); }, forget: function (ps) { if (WV) WV.forget(ps); }
   });
 
   // ---- Personal API Tokens ----

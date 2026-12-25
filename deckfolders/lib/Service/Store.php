@@ -58,6 +58,12 @@ class Store {
 		return array_map('intval', $this->db->executeQuery($sql, [(string)$cardId])->fetchAll(\PDO::FETCH_COLUMN));
 	}
 
+	/** @return list<array{int, int}> the cards a file is attached to: [attachment, card] */
+	public function sharesOf(int $fileId): array {
+		$rows = $this->db->executeQuery('SELECT `id`, `share_with` FROM `*PREFIX*share` WHERE `share_type` = 12 AND `file_source` = ? AND `parent` IS NULL', [$fileId])->fetchAll();
+		return array_map(static fn ($r) => [(int)$r['id'], (int)$r['share_with']], $rows);
+	}
+
 	private function row(array $r): array {
 		return ['board_id' => (int)$r['board_id'], 'root_id' => (int)$r['root_id'], 'folder_id' => $r['folder_id'] === null ? null : (int)$r['folder_id'], 'user_id' => (string)$r['user_id']];
 	}

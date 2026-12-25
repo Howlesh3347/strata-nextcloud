@@ -146,41 +146,41 @@ class WordController extends Controller {
     }
 
     #[NoAdminRequired]
-    public function finished(string $jobId, array $values = [], array $groups = [], array $pages = [], string $using = ''): Response {
-        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages, $using) {
+    public function finished(string $jobId, array $values = [], array $groups = [], array $pages = [], string $using = '', array $lines = []): Response {
+        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages, $using, $lines) {
             if (!$this->word->settle($jobId, $j['slot_id'], $using)) {
                 throw new \RuntimeException('The editor has not finished saving. Try again in a few seconds.');
             }
-            return new DataDownloadResponse($this->word->finished($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages), $this->title($j) . '.docx', self::TYPE);
+            return new DataDownloadResponse($this->word->finished($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages, $lines), $this->title($j) . '.docx', self::TYPE);
         });
     }
 
     /** The last look: the finished report checked for what stands out, without an opinion. */
     #[NoAdminRequired]
-    public function review(string $jobId, array $values = [], array $groups = [], array $pages = [], string $using = ''): Response {
-        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages, $using) {
+    public function review(string $jobId, array $values = [], array $groups = [], array $pages = [], string $using = '', array $lines = []): Response {
+        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages, $using, $lines) {
             if (!$this->word->settle($jobId, $j['slot_id'], $using)) {
                 throw new \RuntimeException('The editor has not finished saving. Try again in a few seconds.');
             }
-            $r = $this->word->review($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages);
+            $r = $this->word->review($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages, $lines);
             return ['facts' => $r['facts'], 'checks' => $r['checks'], 'notes' => $r['notes']];
         });
     }
 
     #[NoAdminRequired]
-    public function toCard(string $jobId, array $values = [], array $groups = [], array $pages = [], string $using = ''): Response {
-        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages, $using) {
+    public function toCard(string $jobId, array $values = [], array $groups = [], array $pages = [], string $using = '', array $lines = []): Response {
+        return $this->run($jobId, function ($j) use ($jobId, $values, $groups, $pages, $using, $lines) {
             if (empty($j['card_id'])) {
                 throw new \InvalidArgumentException('This job is not linked to a Deck card.');
             }
             if (!$this->word->settle($jobId, $j['slot_id'], $using)) {
                 throw new \RuntimeException('The editor has not finished saving. Try again in a few seconds.');
             }
-            $f = $this->deck->add((int)$j['card_id'], $this->title($j) . '.docx', $this->word->finished($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages));
+            $f = $this->deck->add((int)$j['card_id'], $this->title($j) . '.docx', $this->word->finished($j, self::out($j), array_filter($values, 'is_string'), array_filter($groups, 'is_array'), $pages, $lines));
             if (!$f) {
                 throw new \InvalidArgumentException('This board has no folder yet. Pick one with the folder icon on the board.');
             }
-            return ['ok' => true, 'name' => $f['filename']];
+            return ['ok' => true, 'name' => $f['filename'], 'loose' => !empty($f['loose'])];
         });
     }
 

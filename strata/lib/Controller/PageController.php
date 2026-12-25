@@ -44,6 +44,7 @@ class PageController extends Controller {
 
         $standalone = $this->request->getParam('standalone') === '1';
         Util::addStyle(Application::APP_ID, 'strata-app');
+        Util::addScript(Application::APP_ID, 'strata-sync');
         Util::addScript(Application::APP_ID, 'strata-word');
         $word = \OCP\Server::get(\OCA\Strata\Service\WordService::class)->editorUrl();
         if ($word !== '') {
@@ -63,7 +64,7 @@ class PageController extends Controller {
                 'isAdmin' => $this->access->isAdmin($uid),
                 'initialJobId' => $jobId ?? '',
                 'standalone' => $standalone,
-                'appVersion' => '9.13.0',
+                'appVersion' => '9.14.0',
                 'word' => $word !== '',
                 'wordUrl' => $word,
                 'initialCardId' => (string)(int)$this->request->getParam('card', '0'),
