@@ -45,7 +45,8 @@ class Engine {
     }
 
     /**
-     * @param array<string,string[]> $marks
+     * @param array<string,string[]> $marks the template's lines of each part. '@' holds the lines each part has on the page now:
+     *        after pasting over a whole part none of the template's are left
      * @return array<string,\DOMElement[]> top-level elements of each section and part, in the file as it is now
      */
     public static function sections(Docx $d, array $marks): array {
@@ -57,9 +58,26 @@ class Engine {
             }
         }
         $start = [];
-        foreach ($marks as $id => $ids) {
+        $parts = array_filter((array)($marks['@'] ?? []), 'is_array');
+        unset($marks['@']);
+        $home = []; // the part a line stands in on the page: a line moved to another part does not tell where its old one starts
+        foreach ($parts as $id => $ids) {
             foreach ($ids as $p) {
-                if (isset($at[$p])) {
+                if (is_string($p)) {
+                    $home[str_starts_with((string)$id, 's-') ? 1 : 0][$p] = (string)$id;
+                }
+            }
+        }
+        foreach ($marks as $id => $ids) {
+            $here = array_filter(array_map(static fn ($p) => is_string($p) ? $at[$p] ?? null : null, $parts[$id] ?? []), 'is_int');
+            if ($here) {
+                $start[$id] = min($here);
+            }
+            foreach ($ids as $p) {
+                if (isset($at[$p]) && ($home[str_starts_with((string)$id, 's-') ? 1 : 0][$p] ?? (string)$id) === (string)$id) {
+                    if (isset($start[$id]) && $start[$id] <= $at[$p]) {
+                        break;
+                    }
                     $start[$id] = $at[$p];
                     break;
                 }
@@ -125,6 +143,20 @@ class Engine {
                 }
             }
             $els = array_values(array_filter($els, static fn ($e) => !in_array($e, $stay, true)));
+            // the empty lines that push the title of an appendix down its page stand behind the last page break of the part before
+            $style = static fn (?\DOMNode $n): string => $n instanceof \DOMElement ? Docx::val(Docx::kid(Docx::kid($n, 'pPr'), 'pStyle')) : '';
+            $gap = [];
+            for ($k = count($els) - 1; $isSec && $k >= 0; $k--) {
+                if (Docx::is($els[$k], 'p') && trim(Para::text($els[$k])) === '' && !Docx::all($els[$k], 'br') && !Docx::all($els[$k], 'sectPr') && !Docx::all($els[$k], 'drawing')) {
+                    $gap[] = $els[$k];
+                } elseif (!in_array($els[$k]->localName, ['bookmarkStart', 'bookmarkEnd'], true)) {
+                    break;
+                }
+            }
+            if ($gap && $style($next) !== '' && in_array($style($next), array_map($style, $gap), true)) {
+                $els = array_values(array_filter($els, static fn ($e) => !in_array($e, $gap, true)));
+                $next = end($gap);
+            }
             foreach ($els as $e) {
                 if (!$e->parentNode) {
                     continue;
@@ -155,11 +187,13 @@ class Engine {
             // the page break before the part and the one after it now stand together: one is enough
             $brk = static fn (?\DOMNode $n) => Docx::is($n, 'p') && trim(Para::text($n)) === '' && !Docx::all($n, 'drawing') && !Docx::all($n, 'sectPr') && array_filter(Docx::all($n, 'br'), static fn ($b) => Docx::val($b, 'type') === 'page');
             $at = $next && $next->parentNode ? $next->previousSibling : null;
-            while ($at && !$at instanceof \DOMElement) {
+            // bookmarks that stayed can stand between the two
+            $mark = static fn (?\DOMNode $n) => $n && (!$n instanceof \DOMElement || in_array($n->localName, ['bookmarkStart', 'bookmarkEnd'], true));
+            while ($mark($at)) {
                 $at = $at->previousSibling;
             }
             $up = $at?->previousSibling;
-            while ($up && !$up instanceof \DOMElement) {
+            while ($mark($up)) {
                 $up = $up->previousSibling;
             }
             if ($brk($at) && $brk($up)) {
@@ -552,9 +586,11 @@ class Engine {
                     $m->touch($part);
                 }
             }
-            if (!$was || in_array(Docx::pid($p), $own, true)) {
+            // in the finished report no line the engineer added himself keeps yellow it was copied with
+            if ((!$was && !$final) || in_array(Docx::pid($p), $own, true)) {
                 continue;
             }
+            $was ??= [];
             foreach (array_reverse($runs($p)) as [$i, $t]) {
                 $open = false;
                 $picked = in_array(Docx::pid($p), $picked1, true);
@@ -572,6 +608,11 @@ class Engine {
                 }
                 Para::format($p, $i, $i + mb_strlen($t), ['highlight' => '']);
                 $m->touch($part);
+            }
+            if ($final && !$runs($p)) {
+                foreach (Docx::all(Docx::kid(Docx::kid($p, 'pPr'), 'rPr'), 'highlight') as $h) {
+                    Docx::drop($h);
+                }
             }
         }
     }
@@ -652,7 +693,7 @@ class Engine {
     }
 
     private static function wrap(\DOMElement $p, array $s, int $id): void {
-        [$from, $text, $tag, $col] = $s;
+        [$from, $text, $tag, $col] = array_values($s) + [0, '', '', ''];
         $sl = Para::slots($p);
         $all = Para::str($sl);
         $len = mb_strlen($text);
@@ -1769,6 +1810,120 @@ class Engine {
         self::linked($m, $ctl, $log);
     }
 
+    /**
+     * What the page shows is what the file says. The editor keeps every copy of a linked detail (address, client, job number)
+     * the same by itself, and after an interruption it can leave them halved. Lines on the cover, in headers and footers are
+     * made again when a detail in them is not whole; lines of the report take the page's words. A place that was told to
+     * differ from the others is no longer linked, or Word would fill in the linked detail when the file is opened.
+     * @param array<string,string> $tokens the template's placeholders and today's values
+     * @param array<string,string> $lines what the page says, by paragraph id
+     * @param array<string,mixed> $skip paragraph ids the page looks after
+     */
+    public static function truth(Docx $m, Docx $tpl, array $tokens, array $lines, array $skip, array &$log): int {
+        $key = static function (\DOMElement $sd): string {
+            $db = Docx::kid(Docx::kid($sd, 'sdtPr'), 'dataBinding');
+            return $db ? strtoupper(Docx::val($db, 'storeItemID')) . '|' . Docx::val($db, 'xpath') : '';
+        };
+        $flat = static fn (string $s): string => trim((string)preg_replace('/\s+/u', ' ', Para::norm($s)));
+        $value = $was = $ctl = [];
+        foreach ($tpl->textParts() as $part) {
+            foreach (Docx::all($tpl->xml($part), 'sdt') as $sd) {
+                $t = trim(Para::sdtText($sd));
+                if (isset($tokens[$t]) && ($k = $key($sd)) !== '') {
+                    $value[$k] = $tokens[$t];
+                }
+            }
+            foreach (Docx::all($tpl->xml($part), 'p') as $q) {
+                $was[$part][Docx::pid($q)][] = $q;
+            }
+        }
+        $n = 0;
+        $write = static function (\DOMElement $sd, string $v): void {
+            $ts = Docx::all(Docx::kid($sd, 'sdtContent'), 't');
+            foreach ($ts as $i => $t) {
+                Docx::setT($t, $i ? '' : $v);
+            }
+        };
+        foreach ($m->textParts() as $part) {
+            $seen = [];
+            foreach (Docx::all($m->xml($part), 'p') as $p) {
+                $id = Docx::pid($p);
+                $twin = ($seen[$id] = ($seen[$id] ?? -1) + 1);
+                $q = $was[$part][$id][$twin] ?? $was[$part][$id][0] ?? null;
+                if (isset($lines[$id]) && $part === 'word/document.xml') {
+                    if (Docx::all($p, 'instrText') || Docx::all($p, 'fldSimple') || Docx::all($p, 'txbxContent')) {
+                        continue;
+                    }
+                    $want = trim((string)preg_replace('/[^\S\n]+/u', ' ', Para::norm($lines[$id])));
+                    $any = false;
+                    $hold = [];
+                    foreach (Docx::all($p, 'sdt') as $sd) {
+                        if (($k = $key($sd)) === '' || !isset($value[$k])) {
+                            continue;
+                        }
+                        $v = $flat($value[$k]);
+                        $at = mb_strpos($want, $v);
+                        if ($at === false || !Docx::all(Docx::kid($sd, 'sdtContent'), 't')) {
+                            self::unwrap($sd);
+                            $any = true;
+                            continue;
+                        }
+                        // one sign stands for the detail while the words around it are put right, so none of them ends up in it
+                        $sign = mb_chr(0xE100 + count($hold));
+                        $want = mb_substr($want, 0, $at) . $sign . mb_substr($want, $at + mb_strlen($v));
+                        $any = $any || $flat(Para::sdtText($sd)) !== $v;
+                        $hold[] = [$sd, $v, $sign, Docx::val(Docx::kid(Docx::kid($sd, 'sdtPr'), 'id')) ?: 'x', Para::sdtText($sd)];
+                        $write($sd, $sign);
+                        $ctl[] = $sd;
+                    }
+                    if ($flat($cur = Para::text($p)) !== $flat($want)) {
+                        $of = array_map(static fn ($c) => array_column($hold, 3, 2)[$c] ?? '', Para::chars($want));
+                        Para::retype($p, $want, $of);
+                        $log[] = ['CHANGED', strtr($cur, array_column($hold, 4, 2)), strtr($want, array_column($hold, 1, 2))];
+                        $any = true;
+                        $n++;
+                    }
+                    foreach ($hold as [$sd, $v]) {
+                        $write($sd, $v);
+                    }
+                    if ($any) {
+                        $m->touch($part);
+                    }
+                    continue;
+                }
+                // the page only looks after the lines of the report itself, not after the artwork of the cover, headers and footers
+                if (!$q || Docx::all($p, 'txbxContent') || (isset($skip[$id]) && $part === 'word/document.xml' && !Docx::up($p, 'txbxContent'))) {
+                    continue;
+                }
+                $t = Para::text($q);
+                $say = strtr($t, $tokens);
+                if ($say === $t) {
+                    continue;
+                }
+                $cur = $flat(Para::text($p));
+                $lost = false;
+                foreach ($tokens as $tok => $v) {
+                    $lost = $lost || (str_contains($t, (string)$tok) && !str_contains($cur, $flat($v)));
+                }
+                if (!$lost) {
+                    continue;
+                }
+                foreach (iterator_to_array($p->childNodes) as $k) {
+                    $p->removeChild($k);
+                }
+                foreach (iterator_to_array($q->childNodes) as $k) {
+                    $p->appendChild($m->xml($part)->importNode($k, true));
+                }
+                array_push($ctl, ...Para::retype($p, $say));
+                $log[] = ['CHANGED', $cur, $say];
+                $m->touch($part);
+                $n++;
+            }
+        }
+        self::linked($m, $ctl, $log);
+        return $n;
+    }
+
     /** The revision letter behind the report number in the cover's artwork. */
     public static function revision(Docx $m, string $rev): void {
         foreach (Docx::all($m->body(), 'p') as $p) {
@@ -1781,6 +1936,88 @@ class Engine {
             }
             Para::retype($p, $x[1] . $rev);
             $m->touch('word/document.xml');
+        }
+    }
+
+    /**
+     * The revision table as the page shows it: the date of an issue that is out stands still, and every issue by the same
+     * author shows him the same way.
+     * As many rows as the page has: what undo put back or took out is not left to the editor.
+     * @param array<int,array{0:?string,1:bool,2?:string,3?:string}> $rows per row: the date if it is typed text (null: Word's own date), same author as the first, revision, comment
+     */
+    public static function revisionRows(Docx $m, array $rows): void {
+        foreach (Docx::all($m->body(), 'tbl') as $tbl) {
+            $trs = Docx::kids($tbl, 'tr');
+            $said = static fn (\DOMElement $c): string => trim(implode(' ', array_map(static fn ($p) => Para::text($p), Docx::all($c, 'p'))));
+            $h = $trs ? array_map($said, Docx::kids($trs[0], 'tc')) : [];
+            if (count($h) < 3 || strcasecmp($h[0], 'Date') || stripos($h[1], 'Rev') !== 0) {
+                continue;
+            }
+            $first = Docx::kids($trs[1] ?? null, 'tc')[2] ?? null;
+            if (!$rows || !$first) {
+                return;
+            }
+            $spare = $trs[1]->cloneNode(true);
+            foreach (array_slice($trs, count($rows) + 1) as $x) {
+                Docx::drop($x);
+            }
+            for ($i = count($trs); $i <= count($rows); $i++) {
+                $x = $spare->cloneNode(true);
+                foreach (Docx::all($x, 'p') as $q) {
+                    Docx::setPid($q, Docx::newPid());
+                }
+                Docx::after($x, $trs[$i - 1]);
+                $trs[$i] = $x;
+            }
+            $m->touch('word/document.xml');
+            foreach (array_values($rows) as $i => $row) {
+                $tc = Docx::kids($trs[$i + 1] ?? null, 'tc');
+                if (count($tc) < 3 || !is_array($row)) {
+                    continue;
+                }
+                $p = Docx::all($tc[0], 'p')[0] ?? null;
+                $say = is_string($row[0] ?? null) ? trim($row[0]) : '';
+                if ($p && $say !== '' && (Docx::all($p, 'instrText') || Docx::all($p, 'fldSimple'))) {
+                    $r = null;
+                    foreach (Docx::all($p, 'r') as $x) {
+                        $r ??= Docx::all($x, 't') ? $x->cloneNode(true) : null;
+                    }
+                    if ($r) {
+                        foreach (Docx::kidsAny($p) as $k) {
+                            if ($k->localName !== 'pPr') {
+                                Docx::drop($k);
+                            }
+                        }
+                        foreach (Docx::all($r, 't') as $n => $t) {
+                            Docx::setT($t, $n ? '' : $say);
+                        }
+                        $p->appendChild($r);
+                    }
+                }
+                foreach ([1 => $row[2] ?? '', 3 => $row[3] ?? ''] as $c => $t) {
+                    $q = array_values(array_filter(Docx::all($tc[$c] ?? null, 'p'), static fn ($q) => trim(Para::text($q)) !== ''))[0] ?? Docx::all($tc[$c] ?? null, 'p')[0] ?? null;
+                    if ($q && is_string($t) && trim($t) !== '' && trim(Para::text($q)) !== trim($t)) {
+                        Para::retype($q, trim($t));
+                    }
+                }
+                if ($i && !empty($row[1]) && $first) {
+                    foreach (Docx::kidsAny($tc[2]) as $k) {
+                        Docx::drop($k);
+                    }
+                    foreach (Docx::kidsAny($first) as $k) {
+                        $n = $k->cloneNode(true);
+                        foreach (Docx::all($n, 'p') as $q) {
+                            Docx::setPid($q, Docx::newPid());
+                        }
+                        if ($n->localName === 'p') {
+                            Docx::setPid($n, Docx::newPid());
+                        }
+                        $tc[2]->appendChild($n);
+                    }
+                }
+                $m->touch('word/document.xml');
+            }
+            return;
         }
     }
 
@@ -1920,12 +2157,13 @@ class Engine {
         // the label is the one that stands with an arrow and an outline: the aerial's
         if ($labels && !isset($proto['label'])) {
             foreach (Docx::all($tpl->xml($part), 'p') as $q) {
-                if (Docx::up($q, 'Fallback', Docx::MC) || !Docx::all($q, 'pic', $PIC)) {
+                if (Docx::up($q, 'Fallback', Docx::MC) || !Docx::all($q, 'pic', $PIC) || !array_filter(Docx::all($q, 'prstGeom', Docx::A), static fn ($g) => $g->getAttribute('prst') === 'straightConnector1')) {
                     continue;
                 }
                 foreach (Docx::kids($q) as $k) {
                     foreach (Docx::all($k, 'AlternateContent', Docx::MC) as $ac) {
-                        if (!Docx::all($ac, 'pic', $PIC) && $ac->getElementsByTagNameNS('http://schemas.microsoft.com/office/word/2010/wordprocessingShape', 'txbx')->length > 0 && !$ac->getElementsByTagNameNS('http://schemas.microsoft.com/office/word/2010/wordprocessingGroup', 'wgp')->length) {
+                        // never a box that shows a value of the report, such as the client on the cover: Word would write that value in it
+                        if (!Docx::all($ac, 'pic', $PIC) && !Docx::all($ac, 'sdt') && !Docx::all($ac, 'fldSimple') && !Docx::all($ac, 'instrText') && $ac->getElementsByTagNameNS('http://schemas.microsoft.com/office/word/2010/wordprocessingShape', 'txbx')->length > 0 && !$ac->getElementsByTagNameNS('http://schemas.microsoft.com/office/word/2010/wordprocessingGroup', 'wgp')->length) {
                             $proto['label'] ??= $ac;
                         }
                     }
@@ -1967,7 +2205,18 @@ class Engine {
         $cy = $cx * $ch / $cw;
         $row = Docx::kid(Docx::kid(Docx::up($p, 'tr'), 'trPr'), 'trHeight');
         // a photo row has a fixed height; elsewhere a tall picture has to fit on the page with its caption
-        $tall = $row && Docx::val($row, 'hRule') === 'exact' ? (int)Docx::val($row) * 635 - 6000 : ($wide ? 8000000 : 7200000);
+        // the drawing of an appendix has an empty line and the page break of the template behind it: they stay on its page
+        $end = false;
+        for ($q = $row ? null : $p->nextSibling, $i = 0; $q && $i < 4 && !$end; $q = $q->nextSibling) {
+            if ($q instanceof \DOMElement) {
+                if (!Docx::is($q, 'p') || trim(Para::text($q)) !== '' || Docx::all($q, 'drawing')) {
+                    break;
+                }
+                $end = (bool)array_filter(Docx::all($q, 'br'), static fn ($b) => Docx::val($b, 'type') === 'page');
+                $i++;
+            }
+        }
+        $tall = $row && Docx::val($row, 'hRule') === 'exact' ? (int)Docx::val($row) * 635 - 6000 : ($wide && !$end ? 8000000 : ($wide ? 7450000 : 7200000));
         $size = static function (\DOMElement $an, float $x, float $y) use ($WP): void {
             foreach ([Docx::kid($an, 'extent', $WP), Docx::kid(Docx::all($an, 'xfrm', Docx::A)[0] ?? null, 'ext', Docx::A)] as $e) {
                 $e?->setAttribute('cx', (string)(int)round($x));
@@ -2240,6 +2489,59 @@ class Engine {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * A page break in a line of its own makes an empty page when the text before it fills its page to the end: it goes behind
+     * the last words, as one does by hand. And nothing but breaks and empty lines after the last picture makes empty pages too.
+     */
+    public static function breaks(Docx $d): void {
+        $only = static fn (?\DOMNode $n): bool => Docx::is($n, 'p') && trim(Para::text($n)) === '' && !Docx::all($n, 'drawing') && !Docx::all($n, 'pict') && !Docx::all($n, 'object') && !Docx::all($n, 'sectPr') && !Docx::all($n, 'instrText');
+        $page = static fn (\DOMNode $n): array => array_values(array_filter(Docx::all($n, 'br'), static fn ($b) => Docx::val($b, 'type') === 'page'));
+        $els = Docx::kids($d->body());
+        foreach ($els as $i => $e) {
+            $at = $els[$i - 1] ?? null;
+            // behind a drawing the empty lines in between are not needed either
+            $gap = [];
+            for ($k = $i - 1; $k > 0 && $only($els[$k]) && !$page($els[$k]) && !Docx::all($els[$k], 'bookmarkStart') && !Docx::all($els[$k], 'bookmarkEnd'); $k--) {
+                $gap[] = $els[$k];
+            }
+            $pic = Docx::is($els[$k] ?? null, 'p') && trim(Para::text($els[$k])) === '' && Docx::all($els[$k], 'drawing');
+            $at = $pic ? $els[$k] : $at;
+            if (!$only($e) || count($page($e)) !== 1 || !Docx::is($at, 'p') || (!$pic && trim(Para::text($at)) === '') || Docx::all($at, 'sectPr') || $page($at) || Docx::up($at, 'sdt')) {
+                continue;
+            }
+            $run = Docx::up($page($e)[0], 'r');
+            if ($run) {
+                // the contents list may find the next part by a bookmark in here
+                foreach ([...Docx::all($e, 'bookmarkStart'), ...Docx::all($e, 'bookmarkEnd')] as $b) {
+                    $e->parentNode->insertBefore($b, $e);
+                }
+                $at->appendChild($run);
+                Docx::drop($e);
+                array_map(Docx::drop(...), $pic ? $gap : []);
+                $d->touch('word/document.xml');
+            }
+        }
+        $els = Docx::kids($d->body());
+        $drop = [];
+        for ($i = count($els) - 1; $i >= 0; $i--) {
+            if (Docx::is($els[$i], 'sectPr')) {
+                continue;
+            }
+            if (!$only($els[$i])) {
+                // only behind a page that holds nothing but a picture
+                if ($drop && Docx::is($els[$i], 'p') && trim(Para::text($els[$i])) === '' && Docx::all($els[$i], 'drawing') && Docx::kid(Docx::kid($els[$i], 'pPr'), 'pageBreakBefore')) {
+                    array_map(Docx::drop(...), $drop);
+                    $d->touch('word/document.xml');
+                }
+                break;
+            }
+            if (Docx::all($els[$i], 'bookmarkStart') || Docx::all($els[$i], 'bookmarkEnd')) {
+                break;
+            }
+            $drop[] = $els[$i];
         }
     }
 

@@ -62,6 +62,10 @@
       if (!mid) { var w0 = base.slice(0, p[0]).filter(function (x) { return x.length === 1; }).join(''), open = /[^\s.!?:]\s*$/.test(w0), on = function (x) { var t0 = x.filter(function (y) { return y.length === 1; }).join(''); return !open ? 0 : /^[^\s]/.test(t0) ? 0 : /^\s+[a-z]/.test(t0) ? 1 : 2; }; mid = on(p[2]) < on(q[2]) ? p[2].concat(q[2]) : q[2].concat(p[2]); } return base.slice(0, p[0]).concat(mid, base.slice(p[0]));
     }
     if (p[0] > q[0]) { var z = p; p = q; q = z; }
+    // one side only wrote something in, and the other side's text has it already at that spot (it was saved, and kept here as well)
+    var sj = function (x) { return x.join('\u0001'); }, ends = function (x, y) { return y.length <= x.length && sj(x.slice(x.length - y.length)) === sj(y); };
+    if (q[0] === q[1] && q[2].length && p[1] === q[0]) for (var ov = q[2].length; ov >= Math.min(6, q[2].length); ov--) if (ends(p[2], q[2].slice(0, ov))) return base.slice(0, p[0]).concat(p[2], q[2].slice(ov), base.slice(p[1]));
+    if (p[0] === p[1] && p[2].length && q[0] === p[0] && sj(q[2].slice(0, p[2].length)) === sj(p[2])) return base.slice(0, q[0]).concat(q[2], base.slice(q[1]));
     if (p[1] > q[0] || (p[0] === q[0] && p[1] === q[1])) return null;
     return base.slice(0, p[0]).concat(p[2], base.slice(p[1], q[0]), q[2], base.slice(q[1]));
   }
@@ -108,6 +112,8 @@
   /* the same for settings: lists of names, lists of things with an id, and maps. The server has the same rules (Together.php) */
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
   function thing(x) { return x && typeof x === 'object' && !Array.isArray(x) ? (x.id != null ? x.id : x.i != null ? x.i : null) : null; }
+  /* notes a window keeps for itself (what stood in the report last, where it was found) are not a change by a person */
+  function bare(x) { return JSON.stringify(x === undefined ? null : x, function (k, v) { return /^(was|in|ref|say|ok|use|same)$/.test(k) ? undefined : v; }); }
   function value(was, mine, now) {
     if (same(mine, was) || same(mine, now)) return now; if (same(now, was) || now == null) return mine;
     if (!mine || typeof mine !== 'object' || typeof now !== 'object') return now;
@@ -117,7 +123,7 @@
     if (things(w) && things(mine) && things(now)) {
       var by = function (l) { var o = new Map(); l.forEach(function (x) { o.set(String(thing(x)), x); }); return o; }, W = by(w), M = by(mine), N = by(now), out = new Map();
       var keys = function (m) { return Array.from(m.keys()); }, moved = same(keys(N).filter(function (k) { return W.has(k); }), keys(W).filter(function (k) { return N.has(k); })), a = moved ? M : N, z = moved ? N : M;
-      var put = function (k) { if (M.has(k) && N.has(k)) out.set(k, value(W.get(k), M.get(k), N.get(k))); else { var v = M.has(k) ? M.get(k) : N.get(k); if (!W.has(k) || !same(v, W.get(k))) out.set(k, v); } };
+      var put = function (k) { if (M.has(k) && N.has(k)) out.set(k, value(W.get(k), M.get(k), N.get(k))); else { var v = M.has(k) ? M.get(k) : N.get(k); if (!W.has(k) || bare(v) !== bare(W.get(k))) out.set(k, v); } };
       keys(a).forEach(put); keys(z).forEach(function (k) { if (!out.has(k) && !a.has(k)) put(k); }); return Array.from(out.values());
     }
     if ((A(mine) && !empty(mine)) || (A(now) && !empty(now))) return now;

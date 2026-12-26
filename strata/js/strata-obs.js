@@ -10,15 +10,16 @@
     var $ = A.$, $$ = A.$$, page = A.page, esc = A.esc, X = global.StrataExtract;
     var M = null, win = null, V = null, local = {}, jobId = '', saveT = 0, hoverT = 0, only = false, closing = false;
     /* messages stand in the window while it is open */
-    function note(t) { if (!win || closing) { A.toast(t); return; } var n = document.createElement('div'); n.className = 'ob-undo ob-note'; n.setAttribute('role', 'status'); n.textContent = t; $$('.ob-note', win).forEach(function (o) { o.remove(); }); win.appendChild(n); setTimeout(function () { n.remove(); }, 4500); }
+    function note(t) { if (!win || closing) { A.toast(t); return; } var n = document.createElement('div'); n.className = 'ob-undo ob-note'; n.setAttribute('role', 'status'); n.textContent = t; $$('.ob-note', win).forEach(function (o) { o.remove(); }); win.appendChild(n); setTimeout(function () { n.remove(); }, Math.max(4500, 1500 + 60 * t.length)); }
     function id() { return Math.random().toString(36).slice(2, 9); }
     function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
     function dot(s) { s = clean(s); return !s || /[.!?]$/.test(s) ? s : s + '.'; }
     function model() { var s = A.job().state, m = s.pho; if (!m || Array.isArray(m) || !m.list) m = { docs: [], ph: [], list: [], view: {}, on: '' }; if (!m.view || Array.isArray(m.view)) m.view = {}; return m; }
     /* Ctrl+Z in the window: the observations, their photographs, captions, zoom and marks, step by step */
     var past = [], ahead = [], lastS = '', lastT = 0, lastF = null, lastPh = null;
-    var lastB = '', lastW = false; function bare() { return JSON.stringify([M.list, M.view], function (k, v) { return k === 'crop' ? 0 : v; }); }
-    function shot() { return JSON.stringify([M.list, M.view]); }
+    var lastB = '', lastW = false; function turnedOnes() { return M.ph.filter(function (p) { return p.tf; }).map(function (p) { return p.id; }); }
+    function bare() { return JSON.stringify([M.list, M.view, turnedOnes()], function (k, v) { return k === 'crop' ? 0 : v; }); }
+    function shot() { return JSON.stringify([M.list, M.view, turnedOnes()]); }
     function step0() { past = []; ahead = []; lastS = shot(); lastB = bare(); lastPh = M.ph.slice(); lastT = 0; lastF = null; }
     function log() {
       if (!win || closing) return; var s = shot(), f = document.activeElement, typing = f && /^(INPUT|TEXTAREA)$/.test(f.tagName); if (s === lastS && M.ph.length === lastPh.length) return;
@@ -27,12 +28,13 @@
       if (!wheel && !(typing && f === lastF && Date.now() - lastT < 1200)) { past.push([lastS, lastPh]); if (past.length > 80) past.shift(); }
       ahead = []; lastS = s; lastPh = M.ph.slice(); lastT = Date.now(); lastF = typing ? f : null;
     }
+    var TURNS = {};
     function undo(redo) {
       if (closing || win.classList.contains('busy')) { note('One moment, a photograph is still being turned or added'); return; }
       log(); var from = redo ? ahead : past, to = redo ? past : ahead; if (!from.length) { note(redo ? 'Nothing to redo' : 'Nothing to undo'); return; }
       var f = document.activeElement, sl = f && f.classList.contains('oc-cap') && f.closest('[data-s]'); to.push([lastS, lastPh]); var s = from.pop(), v = JSON.parse(s[0]);
-      M.list = v[0]; M.view = v[1]; s[1].forEach(function (p) { if (M.ph.indexOf(p) < 0) M.ph.push(p); }); M.ph.sort(function (a, b) { return s[1].indexOf(a) - s[1].indexOf(b); }); lastS = s[0]; lastPh = M.ph.slice(); lastF = null;
-      if (!slot(M.on)) M.on = ''; active(); var k = V && V.k; draw1(); if (V && rec(V.ph)) show(V.ph, k && every().some(function (q) { return q.x.k === k; }) ? k : ''); if (sl && slot(sl.dataset.s)) drawSlots(sl.dataset.s); $$('.ob-undo', win).forEach(function (o) { o.remove(); }); keep();
+      M.list = v[0]; M.view = v[1]; s[1].forEach(function (p) { if (M.ph.indexOf(p) < 0) M.ph.push(p); }); M.ph = M.ph.filter(function (p) { return s[1].indexOf(p) >= 0 || (!p.tf && !s[1].some(function (q) { for (var t = q.tf; t; t = TURNS[t]) if (t === p.id) return true; return false; })); }); /* photographs added since stay; of a turned one only the copy of that step */ M.ph.sort(function (a, b) { var i = s[1].indexOf(a), j = s[1].indexOf(b); return (i < 0 ? 1e6 : i) - (j < 0 ? 1e6 : j); }); lastS = s[0]; lastPh = M.ph.slice(); lastF = null;
+      if (!slot(M.on)) M.on = ''; active(); var k = V && V.k, vp = V && V.ph, was0 = V && (s[1].concat(M.ph, lastPh).filter(function (p) { return p.id === V.ph; })[0] || TURNS[V.ph] && { tf: TURNS[V.ph] } || {}).tf; draw1(); if (V) { var at0 = k && every().filter(function (q) { return q.x.k === k; })[0], ph0 = at0 ? at0.x.ph : rec(vp) ? vp : (M.ph.filter(function (p) { return p.id === was0 || p.tf === vp; })[0] || M.ph[0] || {}).id; if (ph0) show(ph0, at0 ? k : ''); } if (sl && slot(sl.dataset.s)) drawSlots(sl.dataset.s); $$('.ob-undo', win).forEach(function (o) { o.remove(); }); keep();
     }
     function keep(now) { if (!A.job() || A.job().id !== jobId || !M) return; log(); A.job().state.pho = M; clearTimeout(saveT); saveT = setTimeout(function () { saveT = 0; if (A.job() && A.job().id === jobId) A.save(); }, now ? 0 : 900); }
     /* only the small copy is there: the window was closed before the good one had been sent */
@@ -65,7 +67,9 @@
           if (/Paste|Drop/.test(e.inputType || '')) {
             // what stands behind the cursor was there before; the words in front of it that are new are the pasted ones
             var end = v.slice(at), a = 0; while (a < ok.length - end.length && ok[a] === v[a]) a++;
-            var w = v.slice(a, at).split(' '); while (w.length && !fits(v.slice(0, a) + w.join(' ') + end)) w.pop();
+            var w = v.slice(a, at).split(' '); var lw = ''; while (w.length && !fits(v.slice(0, a) + w.join(' ') + end)) lw = w.pop();
+            // one long word (a web address, a file path): as much of it as there is room for
+            if (lw.length > 40) { var hd = v.slice(0, a) + w.join(' ') + (w.length ? ' ' : ''), lo = 0, hi = lw.length; while (lo < hi) { var md = (lo + hi + 1) >> 1; if (fits(hd + lw.slice(0, md) + end)) lo = md; else hi = md - 1; } if (lo) w.push(lw.slice(0, lo)); }
             v = v.slice(0, a) + w.join(' ') + end; at = v.length - end.length; note('Cut to two lines');
           } else { at = Math.max(0, at - (v.length - ok.length)); ta.value = ok; ta.selectionStart = ta.selectionEnd = at; half = half || (!full && at === ok.length && /\S/.test(e.data || '') && /\S$/.test(ok)); full = true; show(); say.textContent = 'Two lines is the most that fits'; say.classList.add('bad'); return; }
         }
@@ -141,7 +145,7 @@
           }, Promise.resolve()).then(function () { if (d.doc && M && M.docs.indexOf(d.doc) < 0 && added.some(function (p) { return p.d === d.doc; })) M.docs.push(d.doc); });
         }).catch(function (e) { bad.push(e.message); });
       }, Promise.resolve()).then(function () {
-        work = ''; if (win) win.classList.remove('busy'); said(); keep(); added.bad = bad.length; if (bad.length) note((added.length ? added.length + (added.length === 1 ? ' photograph' : ' photographs') + ' in the gallery. ' : '') + bad[0] + (bad.length > 1 ? ' (and ' + (bad.length - 1) + ' more)' : ''));
+        work = ''; if (win) win.classList.remove('busy'); said(); keep(); added.bad = bad.length; if (bad.length) note((added.length ? added.length + (added.length === 1 ? ' photograph' : ' photographs') + ' in the gallery. ' : '') + H.allBad(bad));
         return added;
       });
     }
@@ -266,31 +270,36 @@
     }
     function word(i) { var L = V.m[i], t = prompt('Words on the label', L.text || ''); if (t === null) return; if (clean(t)) L.text = clean(t); else V.m.splice(i, 1); V.sel = -1; lay(); stored(); }
     function unmark() { if (V && V.sel >= 0) { V.m.splice(V.sel, 1); V.sel = -1; lay(); stored(); } }
+    var turning = false, again2 = 0; // Turn pressed again while one turn is still being made
     function turn() {
-      var p = V && rec(V.ph); if (!p || win.classList.contains('busy')) return; win.classList.add('busy');
+      var p = V && rec(V.ph); if (!p) return; if (win.classList.contains('busy')) { if (turning) again2++; else note('One moment, photographs are still being added'); return; } win.classList.add('busy'); turning = true;
       var src = local[p.id] && local[p.id].full ? Promise.resolve(local[p.id].full.blob) : fetch(p.img || p.lo, { credentials: 'same-origin' }).then(function (r) { return r.blob(); });
       src.then(createImageBitmap).then(function (b) {
         var c = document.createElement('canvas'); c.width = b.height; c.height = b.width; var x = c.getContext('2d'); x.translate(c.width / 2, c.height / 2); x.rotate(Math.PI / 2); x.drawImage(b, -b.width / 2, -b.height / 2);
         return new Promise(function (ok) { c.toBlob(ok, 'image/jpeg', 0.92); });
       }).then(function (b) { return prep(b, p.n); }).then(function (z) {
-        // a turned photograph is a new picture everywhere it is used; its crop and marks start again
-        var q = { id: id() + id().slice(0, 3), n: p.n, d: p.d, w: z.full.w, h: z.full.h, img: '', lo: '' }; local[q.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo };
+        // a turned photograph is a new picture everywhere it is used; its crop starts again, its marks turn along
+        var zf = z.full.w / (p.h || z.full.w), turned = function (m) { return (m || []).map(function (L0) { var L = JSON.parse(JSON.stringify(L0)); [['x', 'y'], ['ax', 'ay'], ['cx', 'cy']].forEach(function (a) { if (L[a[0]] == null || L[a[1]] == null) return; var x0 = L[a[0]]; L[a[0]] = ((p.h || 0) - L[a[1]]) * zf; L[a[1]] = x0 * zf; }); if (L.w != null && L.h != null && L.t !== 'tag') { var w0 = L.w; L.w = L.h * zf; L.h = w0 * zf; } return L; }); };
+        var q = { tf: p.id, o: { id: p.id, n: p.n, d: p.d, w: p.w, h: p.h, img: p.img, lo: p.lo }, id: id() + id().slice(0, 3), n: p.n, d: p.d, w: z.full.w, h: z.full.h, img: '', lo: '' }; local[q.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo };
         var only1 = V.k && every().filter(function (f) { return f.x.ph === p.id; }).length > 1 ? V.k : '';
-        M.ph.splice(M.ph.indexOf(p) + (only1 ? 1 : 0), only1 ? 0 : 1, q); every().forEach(function (f) { if (only1 && f.x.k === only1) delete f.x.same; if (f.x.ph === p.id && (!only1 || f.x.k === only1)) { f.x.ph = q.id; f.x.crop = fit(q); f.x.m = []; } }); if (!only1) delete M.view[p.id]; send(q, 'lo'); send(q, 'full'); keep();
-        var k = V.k; win.classList.remove('busy'); draw1(); show(q.id, k);
-      }).catch(function (e) { win.classList.remove('busy'); note('The photograph could not be turned: ' + e.message); });
+        M.ph.splice(M.ph.indexOf(p) + (only1 ? 1 : 0), only1 ? 0 : 1, q); every().forEach(function (f) { if (only1 && f.x.k === only1) delete f.x.same; if (f.x.ph === p.id && (!only1 || f.x.k === only1)) { f.x.b = [f.x.crop, f.x.m]; f.x.ph = q.id; f.x.crop = fit(q); f.x.m = turned(f.x.m); } }); TURNS[q.id] = p.id; if (!only1) delete M.view[p.id]; send(q, 'lo'); send(q, 'full'); keep();
+        var k = V.k; win.classList.remove('busy'); turning = false; draw1(); show(q.id, k); if (again2) { again2--; turn(); }
+      }).catch(function (e) { win.classList.remove('busy'); turning = false; again2 = 0; note('The photograph could not be turned: ' + e.message); });
     }
+    var TAP = { i: -1, t: 0 };
     function stageEvents() {
       function zone(e) { var r = stage.getBoundingClientRect(), x = (e.clientX - r.left) / r.width; return e.target.closest('[data-part]') ? 0 : x < 0.16 ? -1 : x > 0.84 ? 1 : 0; }
       stage.addEventListener('pointermove', function (e) { if (e.buttons) return; var z = zone(e); stage.classList.toggle('zl', z < 0); stage.classList.toggle('zr', z > 0); });
       stage.addEventListener('pointerleave', function () { stage.classList.remove('zl', 'zr'); });
       stage.addEventListener('wheel', function (e) { if (!V) return; e.preventDefault(); var r = stage.getBoundingClientRect(); zoom(S.z * Math.exp(-e.deltaY * 0.0016), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-      stage.addEventListener('dblclick', function (e) { var g = e.target.closest('.gd'); if (g && V.m[+g.dataset.i].t === 'tag') { word(+g.dataset.i); return; } if (!g && !zone(e)) zoom(S.z > 1.05 ? 1 : 2.2, e.clientX - stage.getBoundingClientRect().left, e.clientY - stage.getBoundingClientRect().top); });
+      stage.addEventListener('dblclick', function (e) { var g = e.target.closest('.gd'); if (!g && !zone(e)) zoom(S.z > 1.05 ? 1 : 2.2, e.clientX - stage.getBoundingClientRect().left, e.clientY - stage.getBoundingClientRect().top); });
       stage.addEventListener('pointerdown', function (e) {
         if (!V || e.button) return; var t = e.target.closest('[data-part]'), gd = t && t.closest('.gd'), z = zone(e); e.preventDefault(); if (document.activeElement && win.contains(document.activeElement)) document.activeElement.blur();
         if (!gd && z) { step(z); return; }
         var x0 = e.clientX, y0 = e.clientY, s0 = { x: S.x, y: S.y }, i = gd ? +gd.dataset.i : -1, part = t && t.getAttribute('data-part'), L0 = gd && JSON.parse(JSON.stringify(V.m[i])), moved = false, p = rec(V.ph);
         V.sel = i; lay(); stage.classList.add('grab');
+        // two presses on a label change its words. (Drawing the marks anew keeps the browser from telling a double-click)
+        var twice = gd && V.m[i].t === 'tag' && TAP.i === i && Date.now() - TAP.t < 450; TAP = { i: i, t: twice ? 0 : Date.now() }; if (twice) { stage.classList.remove('grab'); word(i); return; }
         function mv(ev) {
           var dx = ev.clientX - x0, dy = ev.clientY - y0; if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return; moved = true;
           if (i < 0) { S.x = s0.x + dx; S.y = s0.y + dy; lay(); return; }
@@ -404,7 +413,10 @@
     function open(o) {
       o = o || {}; if (win || !A.job()) { return; }
       if (jobId !== A.job().id) { jobId = A.job().id; local = {}; jobs = {}; queue = []; }
-      M = model(); var gone = M.ph.filter(function (p) { return !p.lo && !p.img && !local[p.id]; });
+      PHO0 = JSON.stringify(A.job().state.pho || null); M = model();
+      // turned, but the page was closed before the turned picture was sent: the one from before the turn is there
+      M.ph.forEach(function (p, i) { if (p.lo || p.img || local[p.id] || !p.o || !(p.o.lo || p.o.img)) return; var had = M.ph.some(function (x) { return x.id === p.o.id; }); if (had) p.drop = 1; else M.ph[i] = p.o; every().forEach(function (f) { if (f.x.ph === p.id) { f.x.ph = p.o.id; if (f.x.b) { f.x.crop = f.x.b[0]; f.x.m = f.x.b[1]; } } }); }); M.ph = M.ph.filter(function (p) { return !p.drop; });
+      var gone = M.ph.filter(function (p) { return !p.lo && !p.img && !local[p.id]; });
       if (gone.length) {
         M.ph = M.ph.filter(function (p) { return gone.indexOf(p) < 0; }); var ids = gone.map(function (p) { return p.id; }); M.docs = M.docs.filter(function (d) { return !gone.some(function (p) { return p.d === d; }); });
         M.list.forEach(function (s) { if (s.p) s.p = s.p.filter(function (x) { return ids.indexOf(x.ph) < 0; }); });
@@ -461,9 +473,9 @@
         document.removeEventListener('keydown', keys, true); global.removeEventListener('resize', lay); clearTimeout(hoverT); var shell = win; win = null; V = null; placing = true;
         // the window stays on the screen until its photographs are in the report
         shell.style.pointerEvents = 'none'; $('.ob-say', shell).textContent = 'Placing the photographs…'; function off() { placing = false; shell.remove(); document.documentElement.classList.remove('ob-open'); }
-        var M0 = M; A.job().state.pho = M; clearTimeout(saveT); saveT = 0;
+        var M0 = M, m0 = JSON.stringify(M), b0 = PHO0; A.job().state.pho = M; clearTimeout(saveT); saveT = 0;
         // what a colleague did with the photographs in the meantime comes in first, then everything goes into the report once
-        A.fresh().then(function () { off(); if (!A.job() || A.job().id !== jobId || win) return; M = A.job().state.pho && A.job().state.pho.list ? model() : M0; apply(); var no = points().filter(function (s) { return s.p.length && !clean(s.c) && !s.p.every(function (x) { return x.own != null && clean(x.own); }); }).length; if (no) setTimeout(function () { note(no === 1 ? 'One observation has no caption yet' : no + ' observations have no caption yet'); }, 2700); });
+        A.fresh().then(function () { off(); if (!A.job() || A.job().id !== jobId || win) return; M = A.job().state.pho && A.job().state.pho.list ? model() : M0; if (JSON.stringify(M) !== m0 && b0 !== 'null') PHO0 = JSON.stringify(global.StrataSync.value(JSON.parse(m0), JSON.parse(b0), JSON.parse(JSON.stringify(M)))); /* what a colleague did stays */ apply(); var no = points().filter(function (s) { return s.p.length && !clean(s.c) && !s.p.every(function (x) { return x.own != null && clean(x.own); }); }).length; if (no) setTimeout(function () { note(no === 1 ? 'One observation has no caption yet' : no + ' observations have no caption yet'); }, 2700); });
       });
     }
 
@@ -479,11 +491,19 @@
     function choice(shown, list) { return '<span class="v o" data-c="' + esc(list.join('|')) + '">' + esc(shown) + '</span>'; }
     function bar(s) { return String(s).replace(/\|/g, '/'); }
     var quiet = false;
+    /* The step back holds the observations as they were when the window was opened, not as they are in it now: otherwise the
+       report goes back and the window does not. Photographs added since stay in the gallery */
+    var PHO0 = null;
+    function undoStep() {
+      var s = A.job().state, now = s.pho, was = PHO0 && JSON.parse(PHO0); if (!was || !was.list) was = { docs: [], ph: [], list: [], view: {}, on: '' };
+      var have = {}; was.ph = M.ph.concat((was.ph || []).filter(function (p) { return !M.ph.some(function (x) { return x.id === p.id; }); })).filter(function (p) { if (have[p.id]) return false; have[p.id] = 1; return true; }); was.docs = M.docs;
+      s.pho = was; A.pushUndo(true); s.pho = now;
+    }
     function apply() {
       M.list.forEach(function (s) { if (s.p) s.p.forEach(function (x) { if (x.own != null && !clean(x.own)) { delete x.own; delete x.use; } }); });
       var F = flat(), n = numbers().k, some = points().some(function (s) { return clean(s.c) || s.p.length; }), before = JSON.stringify([A.job().state.fig, (A.job().blocks || {}).obs, (A.job().blocks || {})['app-a']]);
       if (!M.applied && !M.ph.length && !some) return; // opened and closed again
-      if (!quiet) A.pushUndo(true); M.applied = true;
+      if (!quiet) undoStep(); M.applied = true; delete M.gone;
       // no photographs here, but captions in the report already: those stay as they are
       var bare = !F.length && !H.pairs().some(function (r) { return H.spec(r.p); }) && H.pairs().some(function (r) { return capText(r.c); });
       // the photo appendix: one pair of rows for each photograph, and one empty pair when there are none
@@ -495,9 +515,15 @@
         H.caption(r.c, own && q.x.use === 'shared' ? esc(sh) : own && q.x.use === 'own' ? esc(own) : own ? choice(own, sh ? [sh, own] : [own]) : esc(sh || PLACE));
       });
       H.changed(L[0].p);
-      if (some) observations(n);
+      if (some) observations(n); else noneLeft();
       A.job().state.pho = M; H.render(); A.save();
       if (JSON.stringify([A.job().state.fig, (A.job().blocks || {}).obs, (A.job().blocks || {})['app-a']]) !== before && !quiet) note(F.length ? F.length + (F.length === 1 ? ' photograph' : ' photographs') + ' placed in the report' : 'Observations updated');
+    }
+    /* the last observation was taken out: its line goes too, and the place to write the next one stays */
+    function noneLeft() {
+      var ed = obsEd(), l = ed ? listed(ed).filter(function (p) { return p.dataset.ob; }) : []; if (!l.length) return; var keep1 = l.filter(function (p) { return p.classList.contains('n2'); })[0] || l[0];
+      var hd = keep1.classList.contains('n2') ? l[l.indexOf(keep1) - 1] : null; // and the heading above it
+      l.forEach(function (p) { if (p !== keep1 && p !== hd) p.remove(); }); keep1.removeAttribute('data-ob'); keep1.textContent = PLACE; H.changed(ed);
     }
     /* the line of one observation has the same id in everybody's window */
     function lineId(t) { var h = 0x811c9dc5; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193); } return ('00000000' + (0x01000000 + (h >>> 0) % 0x7E000000).toString(16)).slice(-8).toUpperCase(); }
@@ -513,9 +539,9 @@
         var el; if (i >= 0) { el = have[i]; last = i; } else { el = document.createElement('p'); el.className = cls; if (at) at.after(el); else if (first) first.before(el); else ed.appendChild(el); }
         if (!el.dataset.pid && el.dataset.wp == null) { var pd = lineId(s.id); if (!page.querySelector('[data-pid="' + pd + '"]')) el.dataset.pid = pd; }
         el.dataset.ob = s.id; at = el; s._el = el; s.in = 1;
-        var h; if (s.p && !clean(s.c)) s.say = ''; if (!s.p) h = esc(clean(s.h)); else {
+        var h; if (s.p && !clean(s.c)) s.say = ''; if (!s.p) { s.was = clean(s.h); h = esc(s.was); } else {
           var owns = s.p.filter(function (x) { return x.own != null; }).map(function (x) { return bar(dot(x.own)); }).filter(function (t, j, l) { return l.indexOf(t) === j; }), c = bar(dot(s.c)) || owns[0] || PLACE, r = s.p.length ? refs(s, n) : F0 ? '' : s.ref || '';
-          h = (owns.length && !s.ok && !s.say ? choice(c, [c].concat(owns.filter(function (t) { return t !== c; }))) : esc(s.say || c)) + (r ? ' ' + r : '');
+          s.was = s.say || c; h = (owns.length && !s.ok && !s.say ? choice(c, [c].concat(owns.filter(function (t) { return t !== c; }))) : esc(s.say || c)) + (r ? ' ' + r : '');
         }
         var t = document.createElement('p'); t.innerHTML = h; if (text(t) !== text(el) || !!$('.v.o', t) !== !!$('.v.o', el)) el.innerHTML = h;
       });
@@ -532,7 +558,7 @@
         var f = H.spec(r.p), t = capText(r.c); if (!f) return; var q = f.pl && by[f.pl];
         if (!q) { old[i + 1] = { f: f, t: t }; return; }
         if (!t || !M.applied) return; var sh = bar(dot(q.s.c));
-        if (q.x.own != null && t === bar(dot(q.x.own))) q.x.use = $('.v.o', r.c) ? '' : 'own'; else if (t === sh) { if (q.x.own != null) q.x.use = 'shared'; } else { q.x.own = t; q.x.use = 'own'; q.s.ok = true; }
+        if (q.x.own != null && t === bar(dot(q.x.own))) q.x.use = $('.v.o', r.c) ? '' : 'own'; else if (t === sh) { if (q.x.own != null) q.x.use = 'shared'; } else if (q.x.own == null && q.s.was && t === bar(dot(q.s.was))) { /* reworded in the window, not placed yet */ } else { q.x.own = t; q.x.use = 'own'; q.s.ok = true; }
       });
       function photo(o) { var p = M.ph.filter(function (x) { return x.img === o.f.img; })[0]; if (!p) { p = { id: id() + id().slice(0, 3), n: o.f.name || 'Photograph', d: '', w: o.f.w, h: o.f.h, img: o.f.img, lo: o.f.lo || o.f.img }; M.ph.push(p); } return { k: id(), ph: p.id, crop: o.f.crop || fit(p), m: o.f.labels || [] }; }
       if (ed) {
@@ -548,30 +574,31 @@
           if (!s && m) s = M.list.filter(function (x) { return !found[x.id] && x.p && x.p.length && refs(x, N0) === clean(m[2]); })[0];
           if (isHead) {
             var nx = L[i + 1]; if (!s && p.dataset.wp != null && (!nx || /^x{2,}\.?$/i.test(text(nx)) || !nx.classList.contains('n2'))) return; // a heading of the template without points
-            if (!s) s = { id: id(), h: w }; s.h = w;
+            if (!s) s = { id: id(), h: w }; if (!s.was || clean(s.was) !== w) s.h = w; s.was = w; // reworded in the window and not placed yet: the window's words stay
           } else {
             if (!s) s = { id: id(), c: w, p: [] };
-            else if (M.applied) { var a = dot(w), owns = s.p.map(function (x) { return x.own != null ? bar(dot(x.own)) : null; }), open1 = !!$('.v.o', p); if (a === bar(dot(s.c))) { if (!open1 && owns.some(Boolean)) { s.ok = true; s.say = ''; } } else if (owns.indexOf(a) >= 0) { s.say = a; s.ok = true; } else if (a !== s.say) { s.c = w; s.say = ''; } }
+            else if (M.applied) { var a = dot(w), owns = s.p.map(function (x) { return x.own != null ? bar(dot(x.own)) : null; }), open1 = !!$('.v.o', p); if (a === bar(dot(s.c))) { if (!open1 && owns.some(Boolean)) { s.ok = true; s.say = ''; } } else if (owns.indexOf(a) >= 0) { s.say = a; s.ok = true; } else if (a !== s.say && !(s.was && a === bar(dot(s.was)))) { s.c = w; s.say = ''; } }
+            s.was = w;
             s.ref = m && clean(m[2]) || '';
             if (m && !s.p.length) m[2].replace(/(\d+)\s*(?:[–—-]\s*(\d+))?/g, function (_, a, b) { for (var n = +a, e = Math.min(b ? +b : +a, +a + 200); n <= e; n++) if (old[n]) { var x = photo(old[n]); if (old[n].t && dot(old[n].t) !== dot(s.c)) { x.own = old[n].t; x.use = 'own'; } s.p.push(x); delete old[n]; } });
           }
-          p.dataset.ob = s.id; found[s.id] = 1; out.push(s);
+          p.dataset.ob = s.id; found[s.id] = 1; s.in = 1; out.push(s);
         });
         // observations that are not in the report: kept when they have photographs or were never placed
-        M.list.forEach(function (s) { if (M.applied && s.in && !found[s.id] && s.p && (clean(s.c) || s.p.length)) { out0.push(s); found[s.id] = 1; } });
-        M.list.forEach(function (s, i) { if (found[s.id] || (M.applied && (!s.p || !s.p.length) && (s.p ? clean(s.c) : 1))) return; var j = -1; for (var b = i - 1; b >= 0 && j < 0; b--) j = out.indexOf(M.list[b]); out.splice(j + 1, 0, s); });
+        M.list.forEach(function (s) { if (M.applied && s.in && !found[s.id] && s.p && (clean(s.c) || s.p.length)) { out0.push(s); found[s.id] = 1; M.gone = (M.gone || []).concat(s.p.map(function (x) { return x.k; })); } });
+        M.list.forEach(function (s, i) { if (found[s.id] || (M.applied && s.in && (!s.p || !s.p.length) && (s.p ? clean(s.c) : 1))) return; var j = -1; for (var b = i - 1; b >= 0 && j < 0; b--) j = out.indexOf(M.list[b]); out.splice(j + 1, 0, s); });
         M.list = out;
       }
       // photographs placed without an observation
-      var l = null; Object.keys(old).map(Number).sort(function (a, b) { return a - b; }).forEach(function (n) { var o = old[n]; if (!l || dot(l.c) !== dot(o.t)) M.list.push(l = { id: id(), c: o.t, p: [] }); l.p.push(photo(o)); });
+      var l = null; Object.keys(old).map(Number).sort(function (a, b) { return a - b; }).forEach(function (n) { var o = old[n]; if ((M.gone || []).indexOf(o.f.pl) >= 0) return; /* its observation was deleted in the report, and Done was not pressed since */ if (!l || dot(l.c) !== dot(o.t)) M.list.push(l = { id: id(), c: o.t, p: [] }); l.p.push(photo(o)); });
     }
     /* An observation is reworded in the report itself: the captions of its photographs follow, except captions of their own */
     function follow() {
-      var m = A.job() && A.job().state && A.job().state.pho, ed = obsEd(), hit = null; if (win || !m || !m.applied || !m.list || !ed) return;
+      var m = A.job() && A.job().state && A.job().state.pho, ed = obsEd(), hit = null; if (win || placing || !m || !m.applied || !m.list || !ed) return;
       var rows = null; listed(ed).forEach(function (p) {
         var s = p.dataset.ob && m.list.filter(function (x) { return x.id === p.dataset.ob; })[0]; if (!s || !s.p || !s.p.length || $('.v.o', p)) return;
-        var g = split(text(p), s), w = clean(g ? g[1] : text(p)), was = bar(dot(s.c)), say = bar(dot(w)); if (!w || /^x{2,}\.?$/i.test(w) || say === was || say === s.say || s.p.some(function (x) { return x.own != null && bar(dot(x.own)) === say; })) return;
-        s.c = w; s.say = ''; rows = rows || H.pairs();
+        var g = split(text(p), s), w = clean(g ? g[1] : text(p)), was = bar(dot(s.c)), say = bar(dot(w)); if (!w || /^x{2,}\.?$/i.test(w) || say === was || say === s.say || (s.was && say === bar(dot(s.was))) || s.p.some(function (x) { return x.own != null && bar(dot(x.own)) === say; })) return;
+        s.c = w; s.was = w; s.say = ''; rows = rows || H.pairs();
         rows.forEach(function (r) { var f = H.spec(r.p), x = f && s.p.filter(function (y) { return y.k === f.pl; })[0]; if (x && x.own == null && capText(r.c) === was) { H.caption(r.c, esc(say)); hit = r.p; } });
       });
       if (hit) { H.changed(hit); A.save(); }

@@ -21,7 +21,7 @@ class WordService {
     private const KEEP_VIEWS = 172800;
     private const KEEP_VIEWS_LONG = 3600;
     /** Change this whenever strata-editor-plugin changes: browsers and Cloudflare keep a copy per address. */
-    private const LINK_VERSION = '9.14.0-s4';
+    private const LINK_VERSION = '9.15.0-s2';
 
     public function __construct(
         private IDBConnection $db,
@@ -284,6 +284,17 @@ class WordService {
         });
     }
 
+    /** @return array<string,string> the template's placeholders with today's values */
+    private function tokens(string $jobId, string $slot, array $values): array {
+        $o = [];
+        foreach ($this->jobs->jobTemplate($jobId, $slot)['processed']['wordmap']['spanning'] ?? [] as $s) {
+            if (isset($s['tok'], $s['key'], $values[$s['key']]) && preg_match('/^X\w+X$/', (string)$s['tok']) && trim($values[$s['key']]) !== '') {
+                $o[(string)$s['tok']] = trim($values[$s['key']]);
+            }
+        }
+        return $o;
+    }
+
     /**
      * Bring the parts Strata looks after up to date in the Word file: values on the cover, headers and footers, and the
      * report's pictures with their crop and marks.
@@ -295,14 +306,10 @@ class WordService {
         $log = [];
         $spans = array_filter($d['spans'] ?? [], 'is_array');
         if ($values) {
-            $tokens = [];
-            foreach ($this->jobs->jobTemplate($jobId, $slot)['processed']['wordmap']['spanning'] ?? [] as $s) {
-                if (isset($s['tok'], $s['key'], $values[$s['key']]) && preg_match('/^X\w+X$/', (string)$s['tok']) && trim($values[$s['key']]) !== '') {
-                    $tokens[(string)$s['tok']] = trim($values[$s['key']]);
-                }
-            }
+            $tokens = $this->tokens($jobId, $slot, $values);
             Engine::heal($m, Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot)), $tokens, $log);
             Engine::settle($m, $spans, $values, $skip, $log);
+            Engine::truth($m, Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot)), $tokens, [], $skip, $log);
         }
         Engine::unmark($m, $now + $spans);
         Engine::longFields($m);
@@ -511,7 +518,7 @@ class WordService {
                 foreach ($spans as $pid => $list) {
                     $all[$pid] = $list;
                 }
-                $view = Engine::view($master, $d['marks'], $all, $off, fn (string $b, float $t) => $this->logo($b, $t), (string)($groups['today'][0] ?? ''));
+                $view = Engine::view($master, $d['marks'] + ['@' => $groups['parts'] ?? []], $all, $off, fn (string $b, float $t) => $this->logo($b, $t), (string)($groups['today'][0] ?? ''));
                 $key = substr(preg_replace('/[^A-Za-z0-9]/', '', $jobId) . bin2hex(random_bytes(6)), -40);
                 $this->storage->putWord($jobId, self::f($slot, 'view-' . $key), $view);
                 // a report full of photographs is large: earlier copies go after an hour, except the last three
@@ -525,7 +532,7 @@ class WordService {
                         unset($d['views'][$k]);
                     }
                 }
-                $d['views'][$key] = ['t' => time(), 'n' => 0, 'off' => array_values($off)];
+                $d['views'][$key] = ['t' => time(), 'n' => 0, 'off' => array_values($off), 'parts' => $groups['parts'] ?? []];
                 $d['key'] = $key;
                 $this->save($jobId, $slot, $d);
                 return $key;
@@ -672,7 +679,8 @@ class WordService {
             $master = (string)$this->storage->getWord($jobId, self::f($slot, 'master'));
             $goneIds = [];
             $mdoc = Docx::load($master);
-            foreach (Engine::sections($mdoc, $d['marks']) as $id => $els) {
+            $marks = $d['marks'] + ['@' => $d['views'][$key]['parts'] ?? []];
+            foreach (Engine::sections($mdoc, $marks) as $id => $els) {
                 if (in_array((string)$id, $d['views'][$key]['off'], true)) {
                     foreach ($els as $e) {
                         foreach ($e->localName === 'p' ? [$e] : Docx::all($e, 'p') as $x) {
@@ -682,7 +690,7 @@ class WordService {
                 }
             }
             try {
-                $r = Engine::patch($master, $base, $edited, $goneIds, Engine::front($mdoc, $d['marks']), ($d['key'] ?? $key) === $key);
+                $r = Engine::patch($master, $base, $edited, $goneIds, Engine::front($mdoc, $marks), ($d['key'] ?? $key) === $key);
             } catch (\Throwable $e) {
                 // never lose typing: keep the editor's copy so it can be recovered
                 $this->storage->putWord($jobId, self::f($slot, 'unsaved-' . $key), $edited);
@@ -752,13 +760,21 @@ class WordService {
             $new = $this->bringUp($job, $r['data'], $master, $values, array_flip(array_map('strval', $r['data']['wp'] ?? [])), [], $groups);
             if ($pages || $groups) {
                 // what the page knew about lines and page numbers, for a review without an open window
-                $r['data']['last'] = ['groups' => $groups, 'pages' => $pages];
+                $r['data']['last'] = ['groups' => array_diff_key($groups, ['force' => 1]), 'pages' => $pages];
             }
             if ($new !== $master || $pages || $groups) {
                 $this->save($jobId, $slot, $r['data']);
             }
             $d = Docx::load($new);
+            $tpl = Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot));
+            // lines with a linked detail are put right here, and need no second try
             if ($lines) {
+                $log = [];
+                if (Engine::truth($d, $tpl, $this->tokens($jobId, $slot, $values), array_filter($lines, 'is_string'), array_flip(array_map('strval', $r['data']['wp'] ?? [])), $log)) {
+                    $this->log->info('Strata: lines of ' . $jobId . ' took the words of the page at download');
+                }
+            }
+            if ($lines && empty($groups['force'])) {
                 // the last check before a report leaves: every line says what it says on the screen
                 $plain = static fn (string $t): string => (string)preg_replace('/[^\p{L}\p{N}]+/u', '', $t);
                 foreach (Docx::all($d->body(), 'p') as $p) {
@@ -770,14 +786,15 @@ class WordService {
                 }
             }
             $this->crisp($job, $r['data'], $d);
-            $tpl = Docx::load((string)$this->jobs->jobTemplateSource($jobId, $slot));
             Engine::samples($d, $tpl, true);
-            Engine::leaveOut($d, $r['data']['marks'], $off);
+            Engine::leaveOut($d, $r['data']['marks'] + ['@' => $groups['parts'] ?? []], $off);
+            Engine::revisionRows($d, is_array($groups['issues'] ?? null) ? $groups['issues'] : []);
             Engine::contents($d, array_filter($pages, 'is_int'));
             Engine::figureNumbers($d);
             $opts = $job['state']['opt'] ?? $job['fill']['opt'] ?? [];
             Engine::specks($d, $tpl, array_filter($r['data']['spans'] ?? [], 'is_array'), is_array($opts) ? array_filter($opts, 'is_string') : [], array_map('strval', $groups['marked'] ?? []), array_map('strval', $groups['picked'] ?? []), true);
             Engine::dates($d, (string)($groups['today'][0] ?? ''));
+            Engine::breaks($d);
             $d->sweep();
             return $d->bytes();
         });

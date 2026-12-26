@@ -80,4 +80,28 @@ if ($tb) {
     Engine::photoRows($m, [$want[2], $want[0], $want[1]]); $got = array_values(array_filter(array_map(fn ($r) => trim(implode('', array_map(fn ($t) => $t->textContent, Docx::all($r, 't')))), Docx::kids($tb, 'tr'))));
     $ok('a caption without a photograph that repeats another goes, other words stay', array_map(fn ($g) => preg_replace('/\d+/', '#', $g), $got) === ['Photograph #: Third caption.', 'Photograph #: First caption.', 'Photograph #: Second caption.', 'Photograph #: My own words.'], implode(' | ', $got));
 }
+// what the page says is what the file says: halved details, a place that differs, yellow copies, the revision table
+$say = fn (Docx $d, string $id) => Para::text(array_values(array_filter($ps($d), fn ($p) => Docx::pid($p) === $id))[0]);
+$T = Docx::load($tpl); $m = Docx::load($tpl); $v = ['XFullAddressX' => '56 Fifth Cl, Testville QLD 4000', 'XClientNameX' => 'Some Client'];
+$in = array_values(array_filter($ps($T), fn ($p) => str_contains(Para::text($p), 'XFullAddressX') && !Docx::up($p, 'txbxContent') && !Docx::up($p, 'tbl')));
+if (count($in) > 1) {
+    [$one, $two] = [Docx::pid($in[0]), Docx::pid($in[1])]; $w = strtr(Para::text($in[1]), $v); $L = [$one => strtr(Para::text($in[0]), ['XFullAddressX' => '9 Old Rd, Elsewhere QLD 1'] + $v), $two => $w]; $log = [];
+    foreach ($m->textParts() as $part) foreach (Docx::all($m->xml($part), 'sdt') as $sd) if (Para::sdtText($sd) === 'XFullAddressX') { foreach (Docx::all($sd, 't') as $i => $t) Docx::setT($t, $i ? '' : ', '); $m->touch($part); }
+    Engine::truth($m, $T, $v, $L, array_fill_keys(array_map(fn ($p) => Docx::pid($p), $ps($T)), 1), $log); $m = Docx::load($m->bytes());
+    $all = fn (string $x) => implode('|', array_map(fn ($part) => implode('|', array_map(fn ($p) => Para::text($p), Docx::all($m->xml($part), 'p'))), array_values(array_filter($m->textParts(), fn ($n) => $n !== 'word/document.xml' || $x === 'doc'))));
+    $ok('a halved address is whole again on the cover, in the footer and in the text', substr_count($all('doc'), $v['XFullAddressX']) >= 4 && str_contains($all(''), $v['XFullAddressX']) && $say($m, $two) === $w, $say($m, $two));
+    $ok('a place that differs keeps its own and is not linked any more', $say($m, $one) === $L[$one] && !array_filter(Docx::all(array_values(array_filter($ps($m), fn ($p) => Docx::pid($p) === $one))[0], 'dataBinding'), fn ($b) => str_contains(Docx::val($b, 'xpath'), 'Abstract')), $say($m, $one));
+}
+$m = Docx::load($tpl); $y = null; foreach ($ps($m) as $p) if (!$y && !Docx::up($p, 'tbl') && !Docx::up($p, 'txbxContent') && ($h = Docx::all($p, 'highlight')) && mb_strlen(Para::text($p)) > 40 && count(Docx::all($p, 'r')) === count(array_filter(Docx::all($p, 'r'), fn ($r) => Docx::all($r, 'highlight')))) $y = $p;
+if ($y) {
+    $c = $y->cloneNode(true); Docx::setPid($c, Docx::newPid()); foreach (Docx::all($c, 't') as $i => $t) Docx::setT($t, $i ? '' : 'My own words.'); Docx::after($c, $y); $id = Docx::pid($c);
+    Engine::specks($m, $T, [], [], [], [], true); $m->touch('word/document.xml'); $m = Docx::load($m->bytes()); $c = array_values(array_filter($ps($m), fn ($p) => Docx::pid($p) === $id))[0];
+    $ok('a line typed below a yellow one is not yellow in the report', !array_filter(Docx::all($c, 'highlight'), fn ($h) => Docx::up($h, 'pPr') || trim(implode('', array_map(fn ($t) => $t->textContent, Docx::all(Docx::up($h, 'r') ?? $c, 't')))) !== ''));
+}
+$m = Docx::load($tpl); $tb = null; foreach (Docx::all($m->body(), 'tbl') as $x) if (!$tb && str_starts_with(trim(implode('', array_map(fn ($t) => $t->textContent, Docx::all(Docx::kids($x, 'tr')[0], 't')))), 'Date')) $tb = $x;
+if ($tb) {
+    $r1 = Docx::kids($tb, 'tr')[1]; $r2 = $r1->cloneNode(true); foreach (Docx::all($r2, 'p') as $p) Docx::setPid($p, Docx::newPid()); $c = Docx::kids($r2, 'tc')[2]; foreach (array_slice(Docx::all($c, 'p'), 1) as $p) Docx::drop($p); Docx::after($r2, $r1);
+    Engine::revisionRows($m, [['20/12/2026', true], ['24/12/2026', true]]); $m->touch('word/document.xml'); $m = Docx::load($m->bytes()); foreach (Docx::all($m->body(), 'tbl') as $x) if (count(Docx::kids($x, 'tr')) === 3 && str_contains($x->textContent, '20/12/2026')) $tb = $x; $rs = Docx::kids($tb, 'tr'); $c = fn ($r, $i) => trim(implode('/', array_map(fn ($p) => Para::text($p), Docx::all(Docx::kids($r, 'tc')[$i], 'p'))));
+    $ok('dates of issues stand still, the author is complete in every row', $c($rs[1], 0) === '20/12/2026' && $c($rs[2], 0) === '24/12/2026' && !Docx::all($rs[1], 'instrText') && $c($rs[1], 2) === $c($rs[2], 2), $c($rs[1], 0) . ' ' . $c($rs[2], 0) . ' ' . $c($rs[2], 2));
+}
 exit($bad ? 1 : 0);

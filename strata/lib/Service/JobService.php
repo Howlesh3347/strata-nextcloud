@@ -234,7 +234,11 @@ class JobService {
                 $max = $n;
             }
         }
-        return sprintf('%s%04d', $prefix, $max + 1);
+        // the number of a deleted job is not given again: a card, a chat or a browser may still know it
+        $cfg = \OCP\Server::get(\OCP\IAppConfig::class);
+        $next = max($max, $cfg->getValueInt('strata', 'last_job_' . $year, 0)) + 1;
+        $cfg->setValueInt('strata', 'last_job_' . $year, $next);
+        return sprintf('%s%04d', $prefix, $next);
     }
 
     public function listJobs(): array {

@@ -177,6 +177,13 @@
         } else p.AddElement(r);
       });
     };
+    /* A value is written in one piece. The editor copies linked details (address, client, job number) to their other places by
+       itself; changed letter by letter, a half-changed one could end up there. */
+    var whole = function (rs, text) {
+      var old = ''; rs.forEach(function (x) { old += x.t; }); if (old === text) return;
+      var w = rs.filter(function (x) { return x.r; }); if (!w.length) { edit(rs, text); return; }
+      w.slice(1).forEach(function (x) { if (x.t) { x.r.ClearContent(); x.t = ''; } }); setRun(w[0].r, text); w[0].t = text;
+    };
     var lookOf = function (p) {
       var l = leaves(p, '', []), x = null;
       for (var i = 0; i < l.length && !x; i++) if (!l[i].g && l[i].t && l[i].r) x = l[i].r;
@@ -188,7 +195,7 @@
       groups = groups.filter(function (g) { return g.g || g.rs.some(function (x) { return x.t; }); });
       var want = segs.filter(function (s) { return s[0] || s[1]; });
       if (groups.length && groups.length === want.length && groups.every(function (g, i) { return g.g === want[i][0]; })) {
-        groups.forEach(function (g, i) { edit(g.rs, want[i][1]); if (g.g) g.rs.forEach(function (x) { if (x.r) paint(x.r, want[i][2]); }); });
+        groups.forEach(function (g, i) { (g.g.indexOf('st:f:') === 0 ? whole : edit)(g.rs, want[i][1]); if (g.g) g.rs.forEach(function (x) { if (x.r) paint(x.r, want[i][2]); }); });
         return;
       }
       // a line with a number that Word counts itself is only reworded: written anew, the number would stand there twice
@@ -254,7 +261,7 @@
             var now = ''; l.forEach(function (q) { now += q.t; });
             // someone may be typing in this one right now: leave its words alone
             var par = c.GetParentParagraph(), mine = par && hid && hex(par.GetParaId()) === hid;
-            if (x.from === undefined || !mine || now.replace(/\s+/g, ' ').trim() === x.from) edit(l, x.text);
+            if (x.from === undefined || !mine || now.replace(/\s+/g, ' ').trim() === x.from) whole(l, x.text);
             l.forEach(function (q) { if (q.r) paint(q.r, x.col); });
           });
         } else if (x.op === 'ins') {

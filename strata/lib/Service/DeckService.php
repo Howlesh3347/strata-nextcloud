@@ -87,11 +87,14 @@ class DeckService {
         $t = preg_replace('/^\d{1,2}(?:[-.]\d{1,2}(?:[-.]\d{2,4})?|\/\d{1,2}(?:\/\d{2,4})?(?=\s*[-–—:,]?\s+' . $job . '))\s*[-–—:,]?\s+/u', '', $t) ?? $t;
         $number = '';
         // words in front of the job number ("REATTENDANCE - ABC123456 - 1 Sample St") are for the board only
-        if ($known !== '' && preg_match('/^(?:\\d{1,2}[-.\\/]\\d{1,2}(?:[-.\\/]\\d{2,4})?\\s*[-–—:,]?\\s+)?[^\\d]{2,60}?[\\s\\-–—:]+(?=(?i:' . $known . ')[-\\s]?\\d{4,})/u', $t, $m)) {
+        if ($known !== '' && preg_match('/^(?:\\d{1,2}[-.\\/]\\d{1,2}(?:[-.\\/]\\d{2,4})?\\s*[-–—:,]?\\s+)?[^\\d]{2,60}?[\\s\\-–—:]+(?:\\d{1,2}[-.\\/]\\d{1,2}(?:[-.\\/]\\d{2,4})?\\s*[-–—:,]?\\s+)?(?=(?i:' . $known . ')[-\\s]?\\d{4,})/u', $t, $m)) {
             $t = substr($t, strlen($m[0]));
         }
         if (preg_match('/^' . $job . '/u', $t, $m)) {
             $number = $m[1];
+            $t = substr($t, strlen($m[0]));
+        } elseif ($known !== '' && preg_match('/^(?:\\d{1,2}[-.\\/]\\d{1,2}(?:[-.\\/]\\d{2,4})?\\s*[-–—:,]?\\s+)?(?i:' . $known . ')[-\\s]?(?:[xX?_#]+)(?![\\p{L}\\d])\\s*[-–—:,]*\\s*/u', $t, $m)) {
+            // the number is not known yet ("ABCxxxxxx - 1 Sample St")
             $t = substr($t, strlen($m[0]));
         }
         return ['project_no' => $number, 'address' => trim($t, " -–—:,\t")];

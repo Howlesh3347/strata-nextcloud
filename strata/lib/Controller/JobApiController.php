@@ -81,7 +81,14 @@ class JobApiController extends Controller {
     }
 
     private function unauthorized(): JSONResponse {
-        return new JSONResponse(['error' => 'Unauthorized or access denied'], Http::STATUS_FORBIDDEN);
+        // the page has to tell "signed out" and "the page was open for too long" from "not allowed": in the first two nothing is lost
+        $why = Http::STATUS_FORBIDDEN;
+        if ((string)$this->request->getHeader('Authorization') === '') {
+            $user = $this->userSession->getUser();
+            // (not 401: Nextcloud's own pages answer that by loading the page again, with the words still on it)
+            $why = $user === null || ($this->access->canAccess($user->getUID()) && !$this->request->passesCSRFCheck()) ? Http::STATUS_PRECONDITION_FAILED : $why;
+        }
+        return new JSONResponse(['error' => 'Unauthorized or access denied'], $why);
     }
 
     private function jsonBody(): array {

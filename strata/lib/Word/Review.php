@@ -268,6 +268,17 @@ class Review {
                     }
                 }
             }
+            // photographs named elsewhere: "photograph [77]", "photographs 30 to 41"
+            if (!$isObs && $phs && preg_match_all('/\bphotographs?\s*\[?((?:\d+\s*(?:,|-|–|&|and|to)?\s*)+)/iu', $l['t'], $m)) {
+                $far = [];
+                foreach ($m[1] as $x) {
+                    preg_match_all('/\d+/', $x, $r);
+                    $far = array_merge($far, array_filter(array_map('intval', $r[0]), static fn ($n) => $n > 0 && $n < 1000 && !isset($phs[$n])));
+                }
+                if ($far) {
+                    $say('fix', $at[$i], 'Refers to photograph ' . $list(array_unique($far)) . ', which is not in Appendix A.');
+                }
+            }
             if ($isObs && preg_match('/\[([\d\s,\-–&and]+)\]\.?$/u', $l['t'], $m) && !preg_match('/^\[1\], \[2\]/', $l['t'])) {
                 foreach (preg_split('/[,&]|and/', $m[1]) as $x) {
                     if (preg_match('/(\d+)\s*[-–]\s*(\d+)/u', $x, $r) && $r[2] >= $r[1] && $r[2] - $r[1] < 200) {
@@ -395,6 +406,14 @@ class Review {
             $x = preg_match('~^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$~', $v, $m) ? mktime(12, 0, 0, (int)$m[2], (int)$m[1], (int)$m[3]) : ($v !== '' && preg_match('/\d{4}/', $v) ? strtotime($v . ' 12:00') : false);
             return $x === false ? null : $x;
         };
+        $months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+        foreach ($f as $k => $v) {
+            if (is_string($v) && preg_match('~^\s*(\d{1,2})[/.](\d{1,2})[/.](\d{4})\s*$~', $v, $m) && !checkdate((int)$m[2], (int)$m[1], (int)$m[3])) {
+                $say('fix', $k === 'insp_date' || $k === 'dol' ? 'Introduction' : 'Dates', 'There is no such day: ' . trim($v) . '.');
+            } elseif (is_string($v) && preg_match('~^\s*(\d{1,2})\s+([A-Z][a-z]+)\s+(\d{4})\s*$~', $v, $m) && ($mo = array_search($m[2], $months, true)) !== false && !checkdate($mo + 1, (int)$m[1], (int)$m[3])) {
+                $say('fix', $k === 'insp_date' || $k === 'dol' ? 'Introduction' : 'Dates', 'There is no such day: ' . trim($v) . '.');
+            }
+        }
         [$insp, $loss, $now] = [$day($f['insp_date'] ?? ''), $day($f['dol'] ?? ''), $day($c['today'] ?? '')];
         if ($insp && $now && $insp > $now) {
             $say('fix', 'Introduction', 'The inspection date (' . $f['insp_date'] . ') is after the date of the report.');
@@ -445,6 +464,13 @@ class Review {
                     $best = $l['p'];
                 }
                 if ($hit) {
+                    break;
+                }
+            }
+            // several places in one finding: the first of them
+            foreach ($best ? [] : $lines as $i => $l) {
+                if ($l['k'] !== 'toc' && $at[$i] !== '' && $at[$i] !== 'Front pages' && preg_match('/(?:^|[\s,])' . preg_quote($at[$i], '/') . '(?=$|[\s,])/u', $x['where'] !== '' ? $x['where'] : $x['what'])) {
+                    $best = $l['p'];
                     break;
                 }
             }

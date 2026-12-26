@@ -163,6 +163,19 @@
 
     /* Better still: the browser does not let the editor take the keyboard by itself at all. This has to be on the frame before
        it goes into the page, and the editor makes its own frame. Clicking in it, or handing it over on purpose, still works. */
+    /* Where the editor has the same address as this page the browser does not hold it back: there its frames simply do not
+       get to ask for the keyboard as long as they are underneath. */
+    function calm(w) {
+      try {
+        if (!w.strataCalm && w.HTMLElement) {
+          var f = w.HTMLElement.prototype.focus, g = w.focus; w.strataCalm = true;
+          w.HTMLElement.prototype.focus = function (o) { if (front || !on) return f.call(this, o); }; w.focus = function () { if (front || !on) return g.call(w); };
+        }
+        for (var i = 0; i < w.frames.length; i++) calm(w.frames[i]);
+      } catch (e) { w = null; /* another address: the browser looks after it */ }
+      return !!w;
+    }
+    setInterval(function () { if (on) $$('iframe', box).forEach(function (f) { if (f.contentWindow && !f.strataFar && !calm(f.contentWindow)) f.strataFar = true; }); }, 60);
     function noGrab(h) { h.replaceChild = function (n, o) { if (n.tagName === 'IFRAME') n.allow = (n.allow ? n.allow.replace(/;?\s*$/, '; ') : '') + "focus-without-user-activation 'none'"; return Node.prototype.replaceChild.call(h, n, o); }; }
 
     // ---- opening ----
@@ -324,7 +337,9 @@
         if (!g) o.push(g = []);
         if (x.id) g.push(x.id);
       });
-      return { points: o.filter(function (l) { return l.length; }), bullets: bl, photos: photoRows(), pics: ownPics(), today: [new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)], picked: pageParas().filter(function (x) { var k = x.id && x.el.dataset.opt, o = (job().state || {}).opt || {}; return k && o[k] && o[k] === x.el.dataset.v; }).map(function (x) { return x.id; }), marked: pageParas().filter(function (x) { return x.id && $('mark,[style*="background"]', x.el); }).map(function (x) { return x.id; }) };
+      // which lines stand in which part now, so that a part can be taken out also when all its lines are new
+      var parts = {}; $$('.sec[data-id],.blk[data-id]', page).forEach(function (s) { var l = $$('.ed p,.ed h3', s).filter(function (p) { return !p.closest('.cut'); }).map(function (p) { return p.dataset.pid || (p.dataset.wp != null ? META.wp[p.dataset.wp] : '') || ''; }).filter(Boolean); if (l.length) parts[s.dataset.id] = l.slice(0, 80); });
+      return { parts: parts, points: o.filter(function (l) { return l.length; }), bullets: bl, photos: photoRows(), pics: ownPics(), issues: (function () { var a0 = null, tx = function (c) { return c.textContent.replace(/[\u200b]/g, '').replace(/\s+/g, ' ').trim(); }; return $$('.cover table.rev tr', page).filter(function (t) { return t.cells.length > 2 && !$('th', t) && tx(t.cells[0]) !== 'Date'; }).map(function (t) { var a = tx(t.cells[2]); if (a0 === null) a0 = a; return [$('.fld', t.cells[0]) ? null : tx(t.cells[0]), a === a0, tx(t.cells[1]), t.cells[3] ? tx(t.cells[3]) : '']; }); })(), today: [new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)], picked: pageParas().filter(function (x) { var k = x.id && x.el.dataset.opt, o = (job().state || {}).opt || {}; return k && o[k] && o[k] === x.el.dataset.v; }).map(function (x) { return x.id; }), marked: pageParas().filter(function (x) { return x.id && $('mark,[style*="background"]', x.el); }).map(function (x) { return x.id; }) };
     }
     function ph(t) { return /^X[A-Za-z0-9]+X$/.test(norm(t)); }
 
@@ -368,13 +383,14 @@
       var d = new DOMParser().parseFromString(pg, 'text/html'); tplOf = pg;
       return tplL = $$('.sec .ed p[data-wp], .sec .ed h3[data-wp]', d).filter(function (p) { return !p.closest('table'); }).map(function (p) { return { wp: p.dataset.wp, k: p.closest('.ed').dataset.k }; });
     }
-    var rounds = 0;
+    var rounds = 0, late0 = null;
     function pass() {
       var B = base(), keep = JSON.stringify([B.wb, B.wv, B.wl]), changed = {}, ops = [], dirty = false, D = DOC;
 
       // values that appear in several places
       var keys = {};
       D.c.forEach(function (c) { if (c[1].indexOf('st:f:') === 0) (keys[c[1].slice(5)] = keys[c[1].slice(5)] || []).push(c[2]); });
+      if (!front) late0 = null; else if (!late0) { late0 = {}; Object.keys(keys).forEach(function (k) { var v = $$('.v[data-f="' + CSS.escape(k) + '"]', page).filter(function (v) { return !v.closest('.cut'); })[0], pv = v ? norm(v.textContent).replace(/\s+/g, '') : null; late0[k] = pv ? keys[k].map(norm).filter(function (d) { return d.replace(/\s+/g, '') !== pv; }) : []; }); }
       Object.keys(keys).forEach(function (k) {
         var vs = $$('.v[data-f="' + CSS.escape(k) + '"]', page).filter(function (v) { return !v.closest('.cut'); });
         var pv = vs.length ? norm(vs[0].textContent) : null, b = B.wv[k], ds = keys[k].map(norm);
@@ -387,7 +403,9 @@
         var tight = function (t) { return String(t).replace(/\s+/g, ''); }, all = ds.every(function (d) { return tight(d) === tight(pv); }), typed = ds.filter(function (d) { return d !== b[1]; })[0];
         // several lines in one value: Word has its own way of writing the breaks
         if (all) { if (b[0] !== pv || typed !== undefined) { B.wv[k] = [pv, ds[0]]; dirty = true; } return; }
-        if (front && typed !== undefined && typed !== '' && !(ph(typed) && !ph(pv))) {
+        // a place that lagged behind when Word View came to the front was not typed there: the page still wins
+        if (front && !late0[k]) late0[k] = [];
+        if (front && typed !== undefined && late0[k].indexOf(typed) < 0 && typed !== '' && !(ph(typed) && !ph(pv))) {
           // let the typing come to rest before the other places follow
           if (!typing[k] || typing[k].v !== typed) { typing[k] = { v: typed, t: Date.now() }; }
           if (Date.now() - typing[k].t < 1100) { clearTimeout(typing.timer); typing.timer = setTimeout(sync, 1150); return; }
@@ -823,7 +841,7 @@
 
     function insOp(x, P, i, D) {
       var op = { op: 'ins', pid: x.id, segs: segs(x.el) }, c = clsOf(x.el), j;
-      for (j = i - 1; j >= 0 && P[j].k === x.k; j--) if (P[j].id && !P[j].off && !P[j].el.closest('table')) { op.after = P[j].id; break; }
+      for (j = i - 1; j >= 0 && P[j].k === x.k; j--) if (P[j].id && !P[j].off && !P[j].el.closest('table') && (D.t[P[j].id] !== undefined || norm(SW.pageText(P[j].el)))) { op.after = P[j].id; break; } // not behind an empty line: Word does not have that one
       if (!op.after) for (j = i + 1; j < P.length && P[j].k === x.k; j++) if (P[j].id && D.t[P[j].id] !== undefined) { op.before = P[j].id; break; }
       if (!op.after && !op.before) { var s = x.el.closest('.sec'), prev = null; for (j = i - 1; j >= 0 && P[j].el.closest('.sec') === s; j--) if (P[j].id && D.t[P[j].id] !== undefined) { prev = P[j].id; break; } op.after = prev || META.wp[s.dataset.wp]; }
       var near = P.filter(function (y) { return y !== x && y.id && D.t[y.id] !== undefined && clsOf(y.el) === c && !y.el.closest('table'); });
@@ -1047,10 +1065,10 @@
 
     // ---- finished file, changes ----
     /* what each line says in the copy of this window: the finished file has to say the same */
-    function linesNow() { var o = {}; if (!ready || !DOC) return o; pageParas().forEach(function (x) { if (!x.id || x.off || DOC.t[x.id] === undefined || $('.fld', x.el)) return; var t = norm(DOC.t[x.id]); if (t) o[x.id] = t; }); return o; }
+    function linesNow() { var o = {}; if (!ready || !DOC) return o; pageParas().forEach(function (x) { if (!x.id || x.off || DOC.t[x.id] === undefined || $('.fld', x.el)) return; var t = norm(SW.pageText(x.el)); if (t) o[x.id] = t; }); return o; } // the page's own words: the file takes them where it says something else
     function finish(toCard, again1) { // toCard: 'review' reads the finished report instead
       return (ready ? ask('look').then(function () { return inStep(3); }, function () {}).then(function () { return ask('flush'); }).catch(function () {}) : Promise.resolve()).then(function () { return new Promise(function (ok) { setTimeout(ok, 500); }); }).then(function () { return A.allSaved(15000); }).then(function (ok) {
-        if (!ok) throw new Error('There is no connection at the moment, so the last changes are not in the report yet. Try again when it is back.'); return ready ? ask('pages', { ids: $$('section.sec[data-wp]', page).map(function (s) { return META.wp[s.dataset.wp]; }).filter(Boolean) }).catch(function () { return {}; }) : {}; }).then(function (pg) { return A.api('POST', jobUrl(toCard === 'review' ? '/review' : toCard ? '/card' : '/finished'), { values: valuesNow(), groups: groupsNow(), pages: pg || {}, using: ready ? using : '', lines: again1 ? {} : linesNow() }, !toCard); }).catch(function (e) {
+        if (!ok) throw new Error('There is no connection at the moment, so the last changes are not in the report yet. Try again when it is back.'); return ready ? ask('pages', { ids: $$('section.sec[data-wp]', page).map(function (s) { return META.wp[s.dataset.wp]; }).filter(Boolean) }).catch(function () { return {}; }) : {}; }).then(function (pg) { return A.api('POST', jobUrl(toCard === 'review' ? '/review' : toCard ? '/card' : '/finished'), { values: valuesNow(), groups: Object.assign(groupsNow(), again1 ? { force: [1] } : {}), pages: pg || {}, using: ready ? using : '', lines: linesNow() }, !toCard); }).catch(function (e) {
         // the editor lost touch with its copy: a new one takes what the page has, and then once more
         if (again1 || !on || !/not finished saving|not in step/.test(e.message)) throw e;
         return open(true).then(function () { return new Promise(function (ok) { var c = 0, t = setInterval(function () { if ((ready && !next && !syncing && !behind()) || ++c > 160 || !on) { clearInterval(t); ok(); } }, 250); }); }).then(function () { return finish(toCard, true); });

@@ -62,7 +62,7 @@
         if (i >= files.length) return Promise.resolve();
         var n = i++; return Promise.resolve(files[n].get ? files[n].get() : files[n]).then(function (f) { return put(f, turn || 0, photo); }).then(function (r) { out[n] = r; }, function (e) { bad.push(e.message); }).then(function () { say(++done, files.length); return next(); });
       }
-      return Promise.all([next(), next(), next()]).then(function () { if (bad.length) A.toast(bad[0] + (bad.length > 1 ? ' (and ' + (bad.length - 1) + ' more)' : '')); return out.filter(Boolean); });
+      return Promise.all([next(), next(), next()]).then(function () { if (bad.length) A.toast(allBad(bad)); return out.filter(Boolean); });
     }
 
     // ---- choosing ----
@@ -200,22 +200,38 @@
         }, function (e) { busy = false; A.toast(e.message); });
       });
     }
+    /* files that could not be used: every one by its name */
+    function allBad(l) {
+      if (l.length < 2) return l[0]; var n = l.map(function (t) { return (/^“(.+?)”/.exec(t) || [])[1] || t; });
+      return n.length + ' files could not be used: ' + n.slice(0, 8).join(', ') + (n.length > 8 ? ' and ' + (n.length - 8) + ' more' : '') + '. The browser cannot open them as pictures.' + (n.some(function (x) { return /\.hei[cf]$/i.test(x); }) ? ' Save iPhone HEIC photos as JPG first.' : '');
+    }
     /* Figures are numbered through as they stand in the report, and the number is one Word counts itself */
+    var CAPS = {}, ORPH = {}, CAPJOB = ''; // the number each caption had last, and the mentions of figures that are gone
     function figNumbers(mine) {
-      var n = 0, moved = {}; $$('.sec p.cap', page).forEach(function (p) {
+      var pid = function (p) { return p.dataset.pid || (p.dataset.wp != null ? 'w' + p.dataset.wp : ''); }, had = CAPS, n = 0, moved = {}, came = {}, gone = {}, J = (A.job() || {}).id || ''; CAPS = {}; if (CAPJOB !== J) { CAPJOB = J; ORPH = {}; had = {}; mine = false; }
+      $$('.sec p.cap', page).forEach(function (p) {
         var f = $('.fld', p), t = p.firstChild; while (t && t.nodeType !== 3 && t !== f) t = t.firstChild || t.nextSibling;
         if (!f && t && t.nodeType === 3) { var m = /^(\s*Figure\s+)(\d+)(?=\D|$)/.exec(t.nodeValue); if (m) { f = document.createElement('span'); f.className = 'fld'; f.contentEditable = 'false'; f.textContent = m[2]; var rest = t.splitText(m[1].length); rest.nodeValue = rest.nodeValue.slice(m[2].length); rest.before(f); } }
         else if (f && t && t.nodeType === 3 && /^\s*Figure\s+\d+$/.test(t.nodeValue)) t.nodeValue = 'Figure ';
         if (!f || !/^\s*Figure\b/.test(p.textContent) || p.closest('.sec.off,.blk.off')) return;
-        n++; if (f.textContent !== String(n)) { if (/^[1-9]\d*$/.test(f.textContent)) moved[f.textContent] = n; f.textContent = n; }
+        n++; var k = pid(p); if (CAPS[k]) k = ''; var old = k && had[k] ? had[k] : 0, said = /^[1-9]\d*$/.test(f.textContent) ? +f.textContent : 0; if (old) { if (old !== n) moved[old] = n; } else if (said) came[said] = n;
+        if (k) CAPS[k] = n; if (f.textContent !== String(n)) f.textContent = n;
       });
-      // "see Figure 4" in a sentence goes along when that figure has another number now
-      if (!mine || !Object.keys(moved).length) return; var hit = 0, eds = [];
+      Object.keys(had).forEach(function (k) { if (!CAPS[k]) gone[had[k]] = 1; });
+      if (!mine) return;
+      // a caption that is there under another identity now is the same figure
+      Object.keys(came).forEach(function (x) { if (gone[x]) { delete gone[x]; if (came[x] !== +x) moved[x] = came[x]; delete came[x]; } });
+      // "see Figure 4" in a sentence goes along when that figure has another number now. When the figure is gone the sentence
+      // says so, and does not name the next one; when it is pasted somewhere else, the sentence finds it again
+      if (!Object.keys(moved).length && !Object.keys(gone).length && !Object.keys(came).length) return; var hit = 0, lost = 0, eds = [];
       $$('.sec .ed p:not(.cap),.sec .ed h3', page).forEach(function (p) {
-        if (p.closest('.sec.off,.blk.off,.cut') || !/\bFigures?\s+\d/.test(p.textContent)) return;
-        var w = document.createTreeWalker(p, 4), t; while ((t = w.nextNode())) { if (t.parentElement.closest('[data-gen],.fld')) continue; var v = t.nodeValue.replace(/\b(Figures?\s+)(\d+(?:\s*(?:,|&|and|to|-|–)\s*\d+)*)/g, function (a, b, c) { return b + c.replace(/\d+/g, function (x) { return moved[x] || x; }); }); if (v !== t.nodeValue) { t.nodeValue = v; hit++; if (eds.indexOf(p) < 0) eds.push(p); } }
+        if (p.closest('.sec.off,.blk.off,.cut') || !/\bFigures?\s+(\d|XX\b)/.test(p.textContent)) return;
+        var w = document.createTreeWalker(p, 4), t, o = (pid(p) && ORPH[pid(p)]) || [], q = [], i = 0; while ((t = w.nextNode())) { if (t.parentElement.closest('[data-gen],.fld')) continue; var v = t.nodeValue.replace(/\b(Figures?\s+)((?:\d+|XX)\b(?![.:]?\d|\.[A-Z]\b)(?:\s*(?:,|&|and|to|-|–)\s*(?:\d+|XX)\b(?![.:]?\d))*)(?!\s*(?:,\s*)?(?:of|in|from)\s+(?:the\s+)?(?:AS|NZS|NCC|BCA|ABCB|ISO|EN|[Ss]tandard|Australian|National|Building Code|Volume)\b)/g, function (a, b, c) { return b + c.replace(/\d+|XX/g, function (x) {
+          if (x === 'XX') { var was = o[i++]; if (was && came[was]) { hit++; return came[was]; } q.push(was || 0); return x; }
+          if (gone[x]) { q.push(+x); lost++; return 'XX'; } if (moved[x]) { hit++; return moved[x]; } return x; }); }); if (v !== t.nodeValue) { t.nodeValue = v; if (eds.indexOf(p) < 0) eds.push(p); } }
+        if (pid(p)) { if (q.length) ORPH[pid(p)] = q; else delete ORPH[pid(p)]; }
       });
-      if (hit) { eds.forEach(changed); A.save(); setTimeout(function () { A.toast('The figures are numbered again. ' + (hit === 1 ? 'One mention' : hit + ' mentions') + ' in the text went along'); }, 1200); }
+      if (eds.length) { eds.forEach(changed); A.save(); setTimeout(function () { A.toast((hit ? 'The figures are numbered again. ' + (hit === 1 ? 'One mention' : hit + ' mentions') + ' in the text went along. ' : '') + (lost ? (lost === 1 ? 'One mention names' : lost + ' mentions name') + ' a figure that is gone: it says “Figure XX” there now.' : '')); }, 1200); }
     }
     function newId() {
       var used = figs(), id; do { id = '00F0' + ('0000' + Math.floor(Math.random() * 65536).toString(16)).slice(-4).toUpperCase(); } while (used[id] || GIVEN[id] || page.querySelector('[data-pid="' + id + '"]')); GIVEN[id] = 1; return id;
@@ -387,7 +403,7 @@
         A.redraw(); A.save(); A.toast('Picture added');
       }, function (e) { busy = false; A.toast(e.message); });
     }
-    OB = global.StrataObs(A, { pairs: pairs, key: key, spec: specOf, figs: figs, rowsFor: rowsFor, caption: caption, changed: changed, render: render });
+    OB = global.StrataObs(A, { pairs: pairs, key: key, spec: specOf, figs: figs, rowsFor: rowsFor, caption: caption, changed: changed, render: render, allBad: allBad });
     return {
       render: function () { render.mine = false; try { render(); } finally { render.mine = true; } }, bar: bar, open: function (o) { OB.open(o); }, busy: function () { return OB.isOpen(); }, debug: OB.debug, again: function () { OB.again(); }, reload: function () { $$('.wimg.has', page).forEach(function (w) { var b = w.style.backgroundImage; if (b) { w.style.backgroundImage = 'none'; void w.offsetWidth; w.style.backgroundImage = b; } }); },
       addAfter: addAfter, own: ownPic, numbers: figNumbers, uploading: function () { return busy; }, pending: function () { return busy || OB.pending(); },
@@ -409,12 +425,21 @@
       },
       /* pictures the report still waits for, in words */
       missing: function () {
-        var o = [], on = function (n) { return !n.closest('.sec.off,.blk.off'); };
+        var o = [], on = function (n) { return !n.closest('.sec.off,.blk.off'); }, F = ((A.job().fill || {}).f) || {};
+        [['project_no', 'The job number'], ['address', 'The address'], ['client', 'The client']].forEach(function (x) { if (!$('.v[data-f="' + x[0] + '"]', page)) return; var v = String((F[x[0]] || {}).v || '').trim(); if (!v || /^X[A-Za-z0-9]+X$/.test(v)) o.push(x[1] + ' is not filled in'); else if (/x{2,}|\?{2,}|_{2,}/i.test(v)) o.push(x[1] + ' is not complete: ' + v.slice(0, 80)); });
         $$('figure.fig', page).filter(on).forEach(function (f) { var i = $('img.base', f); if (i && i.alt === 'Placeholder picture') o.push(A.clean(A.text($('.cap', f) || f)).slice(0, 120)); });
         var L = pairs().filter(function (x) { return on(x.p); }), no = [], gap = []; L.forEach(function (x, i) { if (!specOf(x.p)) (blank(x) ? gap : no).push(i + 1); });
         if (L.length && L.every(blank)) o.push('Photographs: none have been added');
         else if (gap.length) o.push((gap.length === 1 ? 'Photograph ' : 'Photographs ') + gap.join(', ') + (gap.length === 1 ? ' is an empty slot' : ' are empty slots') + ' between the others');
         if (no.length) { var run = []; no.forEach(function (n) { var l = run[run.length - 1]; if (l && l[1] === n - 1) l[1] = n; else run.push([n, n]); }); o.push((no.length === 1 ? 'Photograph ' : 'Photographs ') + run.map(function (r) { return r[0] === r[1] ? r[0] : r[0] + ' to ' + r[1]; }).join(', ') + (no.length === 1 ? ' has' : ' have') + ' a caption but no picture. The report shows a grey frame there'); }
+        var gone1 = $$('.sec .ed p', page).filter(function (p) { return on(p) && !p.closest('.cut') && /\bFigures?\b[^.]*\bXX\b/.test(p.textContent); }).length; if (gone1) o.push((gone1 === 1 ? 'One sentence names' : gone1 + ' sentences name') + ' a figure that is gone (“Figure XX”)');
+        var bare = []; L.forEach(function (x, i) { if (specOf(x.p) && /:\s*x{4,}\.?\s*$/i.test(A.clean(A.text(x.c)))) bare.push(i + 1); });
+        if (bare.length) o.push((bare.length === 1 ? 'Photograph ' : 'Photographs ') + bare.slice(0, 12).join(', ') + (bare.length > 12 ? ' and more' : '') + (bare.length === 1 ? ' has' : ' have') + ' no caption yet');
+        var tiny = []; L.forEach(function (x, i) { var f = specOf(x.p); if (f && (((A.job().state || {}).pho || {}).ph || []).some(function (p) { return !p.img && p.lo && p.lo === f.img; })) tiny.push(i + 1); });
+        if (tiny.length) o.push((tiny.length === 1 ? 'Photograph ' : 'Photographs ') + tiny.slice(0, 12).join(', ') + (tiny.length > 12 ? ' and more' : '') + (tiny.length === 1 ? ' is' : ' are') + ' there as a small copy only, because the page was closed while the good one was being saved. Open “Photographs and observations” and add ' + (tiny.length === 1 ? 'it' : 'them') + ' again');
+        var mute = $$('.ed[data-k="obs"] p', page).filter(function (p) { return on(p) && !p.closest('.cut') && /^x{4,}\.?\s*\[[\d\s,–-]+\]\.?$/i.test(A.clean(A.text(p))); }).length; if (mute) o.push((mute === 1 ? 'One observation has' : mute + ' observations have') + ' photographs but no caption yet');
+        var pho = (A.job().state || {}).pho, ob = $('.ed[data-k="obs"]', page), lone = pho && pho.applied && pho.list && ob && on(ob) ? pho.list.filter(function (s) { return s.in && s.p && s.p.length && !$('[data-ob="' + s.id + '"]', ob); }) : [];
+        if (lone.length && L.length) { var np = lone.reduce(function (n, s) { return n + s.p.length; }, 0); o.push((np === 1 ? 'One photograph belongs' : np + ' photographs belong') + ' to ' + (lone.length === 1 ? 'an observation that is' : 'observations that are') + ' no longer in the text. Open “Photographs and observations” and press Done to take ' + (np === 1 ? 'it' : 'them') + ' out'); }
         $$('.sec .ed p', page).filter(function (p) { return on(p) && drawingToken(p); }).forEach(function (p) { o.push('The drawing in ' + A.clean(A.text($('.hd .cc', p.closest('.sec')) || $('.hd', p.closest('.sec')))).toLowerCase().replace(/^a(ppendix )(\w)/, function (_, a, b) { return 'A' + a + b.toUpperCase(); })); });
         return o;
       },

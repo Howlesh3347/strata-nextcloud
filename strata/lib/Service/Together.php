@@ -16,6 +16,19 @@ class Together {
     public function __construct(private IDBConnection $db, private AccessService $access) {
     }
 
+    /** Without the notes a window keeps for itself (what stood in the report last, where it was found): they are not a change by a person. */
+    private static function bare(mixed $x): mixed {
+        if (!is_array($x)) {
+            return $x;
+        }
+        if (!array_is_list($x)) {
+            foreach (['was', 'in', 'ref', 'say', 'ok', 'use', 'same'] as $k) {
+                unset($x[$k]);
+            }
+        }
+        return array_map(self::bare(...), $x);
+    }
+
     /**
      * What all three have to say about one setting. Lists of names: what each side added or took out counts. Maps: entry by entry.
      * Otherwise the side that changed it, and what the server has when both did.
@@ -53,7 +66,7 @@ class Together {
             $put = static function (string $k) use (&$out, $w, $m, $n): void {
                 if (isset($m[$k], $n[$k])) {
                     $out[$k] = self::merge($w[$k] ?? null, $m[$k], $n[$k]);
-                } elseif (isset($m[$k]) ? (!isset($w[$k]) || $m[$k] !== $w[$k]) : (!isset($w[$k]) || $n[$k] !== $w[$k])) {
+                } elseif (!isset($w[$k]) || self::bare($m[$k] ?? $n[$k]) != self::bare($w[$k])) {
                     $out[$k] = $m[$k] ?? $n[$k];
                 }
             };

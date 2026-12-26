@@ -5,7 +5,7 @@ $displayName = (string)($_['displayName'] ?? $uid);
 $isAdmin = !empty($_['isAdmin']);
 $initialJobId = (string)($_['initialJobId'] ?? '');
 $standalone = !empty($_['standalone']);
-$appVersion = (string)($_['appVersion'] ?? '9.14.0');
+$appVersion = (string)($_['appVersion'] ?? '9.15.0');
 ?>
 <div id="strata-root"
      class="strata-shell<?php echo $standalone ? ' strata-standalone' : ''; ?>"
@@ -533,7 +533,7 @@ Rules:
       <div><strong>Discussion — Step 1 Structure</strong><small class="st-sub" style="display:block">Working plan only · never exported to Word</small></div>
       <button type="button" class="st-btn sm" id="st-struct-close">✕</button>
     </div>
-    <div id="st-struct-ed" class="st-struct-ed" contenteditable="true" spellcheck="true"></div>
+    <div id="st-struct-ed" class="st-struct-ed" contenteditable="true" data-ph="No structure yet. Ask the Analysis Module to draft Step 1 Discussion, or type your notes here." spellcheck="true"></div>
   </aside>
   <div id="st-modal" class="st-modal" hidden>
     <div class="st-modal-box">
