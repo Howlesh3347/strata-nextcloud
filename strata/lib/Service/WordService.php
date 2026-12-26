@@ -21,7 +21,7 @@ class WordService {
     private const KEEP_VIEWS = 172800;
     private const KEEP_VIEWS_LONG = 3600;
     /** Change this whenever strata-editor-plugin changes: browsers and Cloudflare keep a copy per address. */
-    private const LINK_VERSION = '9.16.0-s2';
+    private const LINK_VERSION = '9.17.0-s2';
 
     public function __construct(
         private IDBConnection $db,

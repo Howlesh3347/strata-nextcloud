@@ -12,6 +12,10 @@ class Together {
     private const GONE = 14;
     /** Seconds the window that has the Word file may take to hand it over. */
     private const HAND = 12;
+    /** One person at a time: seconds without a sign of life until the job is free. A tab in the background reports once a minute. */
+    private const AWAY = 75;
+    /** 'front' of a window that waits outside until the job is free. */
+    private const OUTSIDE = 3;
 
     public function __construct(private IDBConnection $db, private AccessService $access) {
     }
@@ -102,7 +106,8 @@ class Together {
      * @param string $at the line it is working on, or ''
      * @param int $front 1: it shows the Word file itself, 2: it is making a finished file
      * @param string $do '' | 'want' the Word file, please | 'give' it is free now | 'bye' this window closes | 'none' it needs no Word file
-     * @return array{people:array,lead:bool,ask:bool,busy:string}
+     *                   'enter' before it opens the job | 'wait' it stands outside and asks whether the job is free
+     * @return array{people:array,lead:bool,ask:bool,busy:string} and 'locked' when somebody else has the job, 'knock' when somebody waits for it
      */
     public function seen(string $jobId, string $uid, string $win, string $at, int $front, string $do): array {
         $now = time();
@@ -118,6 +123,34 @@ class Together {
             return ['people' => [], 'lead' => false, 'ask' => false, 'busy' => ''];
         }
         $me = $rows[$win] ?? null;
+        $outside = array_filter($rows, static fn ($r) => $r['front'] === self::OUTSIDE);
+        $rows = array_diff_key($rows, $outside);
+        $knock = [];
+        if ($this->access->onePerson()) {
+            $in = array_filter($rows, static fn ($r, $w) => $r['uid'] !== $uid && $r['t'] >= $now - self::AWAY, ARRAY_FILTER_USE_BOTH);
+            $was = $rows[$win] ?? null;
+            $inside = $was && $was['t'] >= $now - self::AWAY && $do !== 'enter' && $do !== 'wait';
+            // both are in already (the setting was switched on, or two came at the same moment): the one with the Word file stays, then the first by name of the window
+            $first = static fn (array $r, string $w): array => [$r['lead'] ?: PHP_INT_MAX, $w];
+            foreach ($inside ? $in : [] as $w => $r) {
+                if ($first($was, $win) < $first($r, (string)$w)) {
+                    unset($in[$w]);
+                }
+            }
+            if ($in) {
+                $this->put($jobId, $win, $uid, '', $now, 0, 0, self::OUTSIDE, $me === null);
+                $h = reset($in);
+                return ['people' => [], 'lead' => false, 'ask' => false, 'busy' => '', 'locked' => ['name' => $this->access->displayName($h['uid'])]];
+            }
+            foreach ($outside as $r) {
+                if ($r['uid'] !== $uid && $r['t'] >= $now - self::AWAY) {
+                    $knock[$r['uid']] = $this->access->displayName($r['uid']);
+                }
+            }
+        }
+        if ($do === 'wait') {
+            return ['people' => [], 'lead' => false, 'ask' => false, 'busy' => '']; // free
+        }
         $want = $do === 'want' ? ($me && $me['want'] ? $me['want'] : $now) : ($do === 'give' || $do === 'none' ? 0 : ($me['want'] ?? 0));
         $lead = $do === 'give' || $do === 'none' ? 0 : ($me['lead'] ?? 0);
         $others = array_filter($rows, static fn ($r, $w) => (string)$w !== $win && $r['t'] >= $now - self::GONE, ARRAY_FILTER_USE_BOTH);
@@ -158,19 +191,39 @@ class Together {
         if ($lock) {
             $this->db->executeStatement('UPDATE `*PREFIX*strata_seen` SET `lead` = 0 WHERE `job_id` = ? AND `win` <> ?', [$jobId, $win]);
         }
-        $vals = [$uid, mb_substr($at, 0, 60), $now, $lead, $want, $front, $jobId, $win];
-        if ($this->db->executeStatement('UPDATE `*PREFIX*strata_seen` SET `uid` = ?, `at_line` = ?, `t` = ?, `lead` = ?, `want` = ?, `front` = ? WHERE `job_id` = ? AND `win` = ?', $vals) === 0 && $me === null) {
+        $this->put($jobId, $win, $uid, $at, $now, $lead, $want, $front, $me === null);
+        $people = [];
+        foreach ($others as $w => $r) {
+            $people[] = ['name' => $this->access->displayName($r['uid']), 'uid' => $r['uid'], 'at' => $r['at_line'], 'word' => $r['front'] === 1, 'win' => substr(sha1((string)$w), 0, 8)];
+        }
+        return ['people' => $people, 'lead' => $lead > 0, 'ask' => $lead > 0 && (bool)$asked && $front === 0, 'busy' => $busy] + ($wait ? ['wait' => true] : []) + ($knock ? ['knock' => array_values($knock)] : []);
+    }
+
+    private function put(string $jobId, string $win, string $uid, string $at, int $t, int $lead, int $want, int $front, bool $new): void {
+        $vals = [$uid, mb_substr($at, 0, 60), $t, $lead, $want, $front, $jobId, $win];
+        if ($this->db->executeStatement('UPDATE `*PREFIX*strata_seen` SET `uid` = ?, `at_line` = ?, `t` = ?, `lead` = ?, `want` = ?, `front` = ? WHERE `job_id` = ? AND `win` = ?', $vals) === 0 && $new) {
             try {
                 $this->db->executeStatement('INSERT INTO `*PREFIX*strata_seen` (`uid`, `at_line`, `t`, `lead`, `want`, `front`, `job_id`, `win`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', $vals);
             } catch (\Throwable $e) {
                 // the same window reported in twice at once
             }
         }
-        $people = [];
-        foreach ($others as $w => $r) {
-            $people[] = ['name' => $this->access->displayName($r['uid']), 'uid' => $r['uid'], 'at' => $r['at_line'], 'word' => $r['front'] === 1, 'win' => substr(sha1((string)$w), 0, 8)];
+    }
+
+    /** Which jobs are open right now, and by whom (without the one who asks). @return array<string,string[]> */
+    public function open(string $uid): array {
+        $q = $this->db->getQueryBuilder();
+        $q->selectDistinct(['job_id', 'uid'])->from('strata_seen')
+            ->where($q->expr()->gte('t', $q->createNamedParameter(time() - self::AWAY, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->neq('front', $q->createNamedParameter(self::OUTSIDE, IQueryBuilder::PARAM_INT)))
+            ->andWhere($q->expr()->neq('uid', $q->createNamedParameter($uid)));
+        $r = $q->executeQuery();
+        $out = [];
+        while ($x = $r->fetch()) {
+            $out[(string)$x['job_id']][] = $this->access->displayName((string)$x['uid']);
         }
-        return ['people' => $people, 'lead' => $lead > 0, 'ask' => $lead > 0 && (bool)$asked && $front === 0, 'busy' => $busy] + ($wait ? ['wait' => true] : []);
+        $r->closeCursor();
+        return $out;
     }
 
     public function forget(string $jobId): void {

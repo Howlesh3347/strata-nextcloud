@@ -32,7 +32,18 @@ class AccessService {
             'allowed_users' => is_array($users) ? array_values(array_unique(array_map('strval', $users))) : [],
             'allowed_groups' => is_array($groups) ? array_values(array_unique(array_map('strval', $groups))) : [],
             'client_names' => $this->clientNames(),
+            'one_person' => $this->onePerson(),
         ];
+    }
+
+    /** Only one person at a time can have a job open. On, unless an admin switched it off. */
+    public function onePerson(): bool {
+        return $this->config->getAppValue(Application::APP_ID, 'one_person', '1') === '1';
+    }
+
+    public function saveOnePerson(bool $on): bool {
+        $this->config->setAppValue(Application::APP_ID, 'one_person', $on ? '1' : '0');
+        return $on;
     }
 
     /** The exact spelling of the clients the team works for most: the Analysis Module uses these. @return string[] */

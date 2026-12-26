@@ -5,7 +5,7 @@ $displayName = (string)($_['displayName'] ?? $uid);
 $isAdmin = !empty($_['isAdmin']);
 $initialJobId = (string)($_['initialJobId'] ?? '');
 $standalone = !empty($_['standalone']);
-$appVersion = (string)($_['appVersion'] ?? '9.16.0');
+$appVersion = (string)($_['appVersion'] ?? '9.17.0');
 ?>
 <div id="strata-root"
      class="strata-shell<?php echo $standalone ? ' strata-standalone' : ''; ?>"
@@ -84,6 +84,16 @@ $appVersion = (string)($_['appVersion'] ?? '9.16.0');
       </div>
     </section>
 
+    <!-- SOMEBODY ELSE HAS THE JOB -->
+    <section id="tab-locked" class="st-tab" hidden>
+      <div class="st-card lk-card">
+        <h1 id="lk-title"></h1>
+        <p id="lk-text"></p>
+        <p class="lk-wait" id="lk-wait" role="status"><i class="ww-spin" aria-hidden="true"></i><span></span></p>
+        <div class="st-row"><button type="button" class="st-btn pri" id="lk-open" hidden>Open the job</button><button type="button" class="st-btn" id="lk-back">← Jobs</button></div>
+      </div>
+    </section>
+
     <!-- WORKSPACE VIEW (Exact offline Strata Word-dark / Word-light look) -->
     <section id="tab-workspace" class="st-tab" hidden>
       <div class="ws-bar">
@@ -92,9 +102,11 @@ $appVersion = (string)($_['appVersion'] ?? '9.16.0');
           <input type="text" id="ws-addr" class="ws-addr-in" placeholder="Property address…">
           <button type="button" class="st-badge id-btn" id="ws-copy-id" title="Click to copy Job ID for AI chat">ST-0000</button>
           <select id="ws-slot" class="st-select sm" title="Switch report template"></select>
-          <span id="ws-status" class="ws-status">Ready</span>
+          <span class="ws-sts"><span id="ws-status" class="ws-status" role="status">Ready</span>
+          <button type="button" id="ws-wordst" class="ws-wordst" hidden><i class="ww-spin" aria-hidden="true"></i><span class="t" role="status"></span><span class="s" aria-hidden="true"></span></button></span>
         </div>
         <div class="ws-right">
+          <span class="ws-knock" id="ws-knock" role="status" hidden></span>
           <div class="ws-people" id="ws-people" hidden></div>
           <div class="ws-counts" title="Click to jump to next field of this status">
             <button type="button" class="ws-cnt g" id="cnt-g"><i class="dot g"></i><span>0</span></button>
@@ -230,7 +242,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.16.0');
           <div class="st-step-card">
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
-              <p>Check the coloured values (green = sure, orange = check, red = missing) and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Colleagues can work in the same job: the line somebody is typing in carries their name. Without a connection you can go on working; everything is saved when it is back.</p>
+              <p>Check the coloured values (green = sure, orange = check, red = missing) and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Under “Saved” you see whether the Word file has your last changes. One person at a time has a job open; an admin can switch that off under Access &amp; Purge. Without a connection you can go on working; everything is saved when it is back.</p>
               <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Last step: <strong>Export → Final review</strong>. Strata lists what is left over or missing, and the Analysis Module reads the finished report for logic, photographs and layout when you write <em>final review</em> with the Job ID in the chat.</p>
@@ -264,7 +276,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.16.0');
           <div class="st-step-card">
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
-              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Colleagues can work in the same job: the line somebody is typing in carries their name. Without a connection you can go on working; everything is saved when it is back.</p>
+              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Under “Saved” you see whether the Word file has your last changes. One person at a time has a job open; an admin can switch that off under Access &amp; Purge. Without a connection you can go on working; everything is saved when it is back.</p>
               <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Last step: <strong>Export → Final review</strong>. Strata lists what is left over or missing, and the Analysis Module reads the finished report for logic, photographs and layout when you write <em>final review</em> with the Job ID in the chat.</p>
@@ -297,7 +309,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.16.0');
           <div class="st-step-card">
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
-              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Colleagues can work in the same job: the line somebody is typing in carries their name. Without a connection you can go on working; everything is saved when it is back.</p>
+              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Under “Saved” you see whether the Word file has your last changes. One person at a time has a job open; an admin can switch that off under Access &amp; Purge. Without a connection you can go on working; everything is saved when it is back.</p>
               <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Last step: <strong>Export → Final review</strong>. Strata lists what is left over or missing, and the Analysis Module reads the finished report for logic, photographs and layout when you write <em>final review</em> with the Job ID in the chat.</p>
@@ -336,7 +348,7 @@ $appVersion = (string)($_['appVersion'] ?? '9.16.0');
           <div class="st-step-card">
             <div class="st-step-head"><span class="st-step-num">4</span><strong>Review, edit, and export to Word</strong></div>
             <div class="st-step-body">
-              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Colleagues can work in the same job: the line somebody is typing in carries their name. Without a connection you can go on working; everything is saved when it is back.</p>
+              <p>Check the coloured values and edit the text in <strong>Simplified View</strong>. The layers button at the right edge shows the same line in the real Word file. Under “Saved” you see whether the Word file has your last changes. One person at a time has a job open; an admin can switch that off under Access &amp; Purge. Without a connection you can go on working; everything is saved when it is back.</p>
               <p>Pictures: click a frame, or drop files on it. In Appendix A, <strong>Add photographs</strong> opens the photographs and observations window: take photographs out of the job’s documents, group them, write one caption for each group. <strong>Done</strong> fills Observations and Appendix A. In Appendix B, <strong>Add drawings</strong> takes one or several drawings. The picture button beside a line puts a picture with a caption in the text.</p>
               <p>Undo and redo (<kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>) work for everything on the page. A click on a value opens its choices.</p>
               <p>Last step: <strong>Export → Final review</strong>. Strata lists what is left over or missing, and the Analysis Module reads the finished report for logic, photographs and layout when you write <em>final review</em> with the Job ID in the chat.</p>
@@ -472,6 +484,11 @@ Rules:
           <div><h3>Groups</h3><div id="adm-groups"></div></div>
         </div>
         <button type="button" class="st-btn pri" id="adm-save-access" style="margin-top:12px">Save Access</button>
+      </div>
+      <div class="st-card" style="margin-top:16px">
+        <h2>Working in a job</h2>
+        <label class="st-check"><input type="checkbox" id="adm-one"> Only one person at a time can have a job open</label>
+        <p class="st-sub">On: anybody else sees who has the job, waits, and gets it as soon as it is free. A job nobody has touched for 10 minutes is handed over when somebody is waiting for it. Off: several people can work in one job at the same time. The Analysis Module can fill in a job either way.</p>
       </div>
       <div class="st-card" style="margin-top:16px">
         <h2>Client names</h2>

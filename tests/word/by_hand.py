@@ -22,6 +22,7 @@ def until(g, js, t=60, step=200):
     raise Exception('never: ' + js[:140])
 
 class Person:
+    one = False
     def __init__(s, p, u='STRATA_USER', w='STRATA_PASS'):
         s.b = p.chromium.launch(args=['--no-sandbox']); s.c = s.b.new_context(viewport={'width': 1600, 'height': 950}, accept_downloads=True)
         s.c.grant_permissions(['clipboard-read', 'clipboard-write'], origin=re.match(r'https?://[^/]+', B)[0]); g = s.g = s.c.new_page(); s.errs = []
@@ -30,6 +31,7 @@ class Person:
     def api(s, m, path, d=None): return s.g.evaluate("([m,u,d])=>fetch(OC.generateUrl(u),{method:m,headers:{requesttoken:OC.requestToken,'Content-Type':'application/json'},body:d?JSON.stringify(d):undefined}).then(async r=>({s:r.status,j:await r.json().catch(()=>null)}))", [m, '/apps/strata/api/v1' + path, d])
     def new(s, addr):
         g = s.g; g.goto(B + '/apps/strata/'); g.wait_for_timeout(1200); g.click('#btn-new-job'); g.wait_for_timeout(500)
+        s.api('PUT', '/admin/access', {'one_person': s.one})  # several people in one job, unless a test says otherwise
         if g.is_visible('#nj-tab-blank'): g.click('#nj-tab-blank')
         g.click('#nj-addr'); g.keyboard.type(addr); g.click('#nj-create'); until(g, "document.querySelectorAll('#page section.sec').length>3"); g.wait_for_timeout(300); s.j = g.inner_text('#ws-copy-id'); made.append(s.j); return s.j
     def open(s, j, second=False): s.j = j; s.g.goto(B + '/apps/strata/job/' + j); until(s.g, "document.querySelectorAll('#page section.sec').length>3"); second or until(s.g, '!!StrataDebug().doc', 90); s.idle()

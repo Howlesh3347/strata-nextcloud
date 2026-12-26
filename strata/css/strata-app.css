@@ -812,6 +812,7 @@ html.ob-open { overflow: hidden; }
   #st-obs .ov-stage { width: min(100%, calc((100vh - 220px) * 1.7408)); }
   #st-obs .ob-view.none + .ob-gal { grid-column: 1 / -1; }
 }
+@media (max-width: 1599px) { .ws-sts { width: 122px; } #strata-root .ws-addr-in { min-width: 0; width: 158px; } .ws-bar { padding: 7px 10px; } .ws-left, .ws-right { gap: 5px; } }
 @media (max-width: 1050px) { #st-obs .ob-main { grid-template-columns: minmax(300px, 40%) minmax(0, 1fr); } #st-obs .oc-tiles { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); } }
 /* where the photographs come from */
 #st-obs .ob-src { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(8,9,11,.72); }
@@ -897,3 +898,39 @@ html.ob-open { overflow: hidden; }
 /* in a tab of its own Strata has the whole window: Nextcloud's bar would lie over the buttons */
 body:has(.strata-shell.strata-standalone) { --header-height: 0px; }
 body:has(.strata-shell.strata-standalone) #header { display: none !important; }
+
+/* what is going on: the Word file behind the page, work that takes a while, and who has the job */
+#strata-root .ws-wordst { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--mut); font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1.4; min-height: 0; height: auto; width: auto; margin: 0; cursor: default; white-space: nowrap; }
+/* saved, and under it the Word file: always the same width, so that nothing in the bar moves when the words change */
+.ws-sts { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; width: 158px; line-height: 1.4; }
+.ws-sts .ws-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+#strata-root .ws-wordst[hidden], #strata-root .ws-knock[hidden] { display: none; }
+#strata-root .ws-wordst .ww-spin { width: 11px; height: 11px; display: none; }
+#strata-root .ws-wordst.busy { color: var(--gold); }
+#strata-root .ws-wordst.busy .ww-spin { display: block; }
+#strata-root .ws-wordst.ok .t::before { content: '✓'; margin-right: 5px; color: var(--g); }
+#strata-root .ws-wordst.off, #strata-root .ws-wordst.bad { color: var(--gold); }
+#strata-root .ws-wordst.bad { cursor: pointer; text-decoration: underline; }
+#strata-root .ws-wordst .s { color: var(--mut); font-variant-numeric: tabular-nums; }
+#strata-root .ws-wordst .s:empty { display: none; }
+.ws-knock { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #1b1400; background: #f0b429; }
+#st-work { position: fixed; right: 20px; bottom: 74px; z-index: 9001; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 32px)); pointer-events: none; }
+#st-work .wk { pointer-events: auto; display: grid; grid-template-columns: 16px 1fr auto; gap: 2px 10px; align-items: center; padding: 11px 14px; border-radius: 9px; font-size: 13.5px; line-height: 1.4; color: var(--ink); background: var(--cardbg); border: 1px solid var(--uil); box-shadow: 0 6px 24px rgba(0, 0, 0, .3); opacity: 0; animation: wk-in .15s .35s forwards; }
+#st-work .wk b { font-weight: 600; }
+#st-work .wk small { grid-column: 2 / -1; color: var(--mut); font-size: 12.5px; }
+#st-work .wk small:empty { display: none; }
+#st-work .wk .sec { color: var(--mut); font-size: 12px; font-variant-numeric: tabular-nums; }
+#st-work .wk.bad { border-color: #f0b429; animation-delay: 0s; }
+#st-work .wk.bad .ww-spin { visibility: hidden; }
+#st-work .wk .acts { grid-column: 2 / -1; display: flex; gap: 8px; margin-top: 6px; }
+#st-work .wk .acts:empty { display: none; }
+@keyframes wk-in { to { opacity: 1; } }
+.st-toast.busy::before { content: ''; display: inline-block; vertical-align: -2px; width: 11px; height: 11px; margin-right: 9px; border-radius: 50%; border: 2px solid var(--uil); border-top-color: var(--gold); animation: ww-spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .st-toast.busy::before { animation-duration: 3s; } }
+.jb-open { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--gold); }
+.jb-open:empty { display: none; }
+.lk-card { max-width: 560px; margin: 12vh auto 0; padding: 26px 30px; }
+.lk-card h1 { margin: 0 0 10px; font-size: 21px; color: var(--ink-hi); }
+.lk-card p { margin: 0 0 14px; line-height: 1.55; }
+.lk-wait { display: flex; align-items: center; gap: 10px; color: var(--mut); font-size: 13.5px; }
+#strata-root .lk-wait[hidden] { display: none; }

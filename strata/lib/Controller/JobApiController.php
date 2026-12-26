@@ -104,8 +104,13 @@ class JobApiController extends Controller {
     #[NoAdminRequired]
     #[NoCSRFRequired]
     public function listJobs(): JSONResponse {
-        if ($this->auth() === null) return $this->unauthorized();
-        return new JSONResponse(['jobs' => $this->jobs->listJobs()]);
+        $ctx = $this->auth();
+        if ($ctx === null) return $this->unauthorized();
+        $open = $this->together->open($ctx['uid']);
+        if ($this->request->getParam('only') === 'open') {
+            return new JSONResponse(['open' => (object)$open]);
+        }
+        return new JSONResponse(['jobs' => $this->jobs->listJobs(), 'open' => (object)$open]);
     }
 
     #[PublicPage]

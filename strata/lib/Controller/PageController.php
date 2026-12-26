@@ -53,6 +53,7 @@ class PageController extends Controller {
         Util::addScript(Application::APP_ID, 'strata-extract');
         Util::addScript(Application::APP_ID, 'strata-obs');
         Util::addScript(Application::APP_ID, 'strata-photos');
+        Util::addScript(Application::APP_ID, 'strata-status');
         Util::addScript(Application::APP_ID, 'strata-app');
 
         $resp = new TemplateResponse(
@@ -64,7 +65,7 @@ class PageController extends Controller {
                 'isAdmin' => $this->access->isAdmin($uid),
                 'initialJobId' => $jobId ?? '',
                 'standalone' => $standalone,
-                'appVersion' => '9.16.0',
+                'appVersion' => '9.17.0',
                 'word' => $word !== '',
                 'wordUrl' => $word,
                 'initialCardId' => (string)(int)$this->request->getParam('card', '0'),

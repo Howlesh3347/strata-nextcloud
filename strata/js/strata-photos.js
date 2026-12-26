@@ -144,7 +144,7 @@
       if (pdf && global.StrataExtract && /^(pdf|docx|eml|zip)$/.test(global.StrataExtract.kind(pdf.name, pdf.type))) return choose('draw', pdf).then(function (f) { return f.length ? draws(f, p, last) : null; });
       if (!chosen) files = pics(files); if (!files.length) { A.toast('Drop picture or PDF files here'); return Promise.resolve(); }
       busy = true; A.toast(files.length === 1 ? 'Adding the drawing…' : 'Adding ' + files.length + ' drawings…', true); var id = A.job().id, at = key(p || last);
-      return putAll(files, function (n, all) { if (all > 1) A.toast('Adding drawing ' + n + ' of ' + all + '…'); }, false, 'fit').then(function (r) {
+      return putAll(files, function (n, all) { if (all > 1) A.toast('Adding drawing ' + n + ' of ' + all + '…', true); }, false, 'fit').then(function (r) {
         busy = false; var q = $$('.sec .ed p', page).filter(function (x) { return key(x) === at; })[0]; if (!r.length || !A.job() || A.job().id !== id || !q) { render(); return; }
         A.pushUndo(true); var add = !p;
         r.forEach(function (x) {
@@ -406,7 +406,7 @@
     OB = global.StrataObs(A, { pairs: pairs, key: key, spec: specOf, figs: figs, rowsFor: rowsFor, caption: caption, changed: changed, render: render, allBad: allBad });
     return {
       render: function () { render.mine = false; try { render(); } finally { render.mine = true; } }, bar: bar, open: function (o) { OB.open(o); }, busy: function () { return OB.isOpen(); }, debug: OB.debug, again: function () { OB.again(); }, resume: function () { OB.resume(); }, reload: function () { $$('.wimg.has', page).forEach(function (w) { var b = w.style.backgroundImage; if (b) { w.style.backgroundImage = 'none'; void w.offsetWidth; w.style.backgroundImage = b; } }); },
-      addAfter: addAfter, own: ownPic, numbers: figNumbers, uploading: function () { return busy; }, pending: function () { return busy || OB.pending(); },
+      addAfter: addAfter, own: ownPic, numbers: figNumbers, uploading: function () { return busy; }, left: function () { return OB.left(); }, pending: function () { return busy || OB.pending(); },
       /* pasted while the mouse is over a frame: the picture goes in there */
       pasteAt: function (files, el) {
         var h = el || $$(':hover', page).pop(), p = slotAt(h), f = h && h.closest && h.closest('figure.fig'); if (!pics(files).length) return false;

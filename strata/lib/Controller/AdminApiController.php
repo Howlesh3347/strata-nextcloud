@@ -121,6 +121,9 @@ class AdminApiController extends Controller {
         if (is_array($b['client_names'] ?? null)) {
             return new JSONResponse(['client_names' => $this->access->saveClientNames($b['client_names'])]);
         }
+        if (isset($b['one_person'])) {
+            return new JSONResponse(['one_person' => $this->access->saveOnePerson((bool)$b['one_person'])]);
+        }
         $cfg = $this->access->saveAccessConfig(
             !empty($b['allow_all']),
             is_array($b['allowed_users'] ?? null) ? $b['allowed_users'] : [],

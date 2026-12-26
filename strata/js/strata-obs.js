@@ -621,7 +621,7 @@
       if (hit) { H.changed(hit); A.save(); }
     }
     var followT = 0; page.addEventListener('input', function (e) { if (!e.target.closest || !e.target.closest('.ed[data-k="obs"]')) return; clearTimeout(followT); followT = setTimeout(follow, 700); });
-    var api0; return api0 = { follow: follow, open: open, face: face, fit: fit, lines: lines, pending: function () { return placing || queue.length + busy > 0 || !!saveT; }, isOpen: function () { return !!win; },
+    var api0; return api0 = { follow: follow, open: open, face: face, fit: fit, lines: lines, left: function () { return { n: queue.length + busy, down: down }; }, pending: function () { return placing || queue.length + busy > 0 || !!saveT; }, isOpen: function () { return !!win; },
       /* the photograph that belongs in row i of the appendix */
       at: function (i) { if (!A.job() || !A.job().state.pho) return null; M = win ? M : model(); var q = flat()[i], p = q && rec(q.x.ph); return p ? { img: p.img || p.lo, lo: p.lo || p.img, w: p.w, h: p.h, name: p.n, crop: q.x.crop || fit(p), labels: q.x.m || [], pl: q.x.k } : null; },
       /* a job is opened: photographs that were cut off last time go up now, and the report gets the good ones */

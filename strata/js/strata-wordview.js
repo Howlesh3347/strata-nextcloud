@@ -191,7 +191,7 @@
     }
     function start() {
       var tpl = A.tpl(), wmap = tpl.processed.wordmap || {};
-      setCover('Making the Word file from the template…'); snap = null;
+      setCover('Making the Word file from the template…'); snap = null; first = true;
       return A.api('GET', '/templates/' + encodeURIComponent(tpl.slot_id) + '/source?job=' + encodeURIComponent(A.job().id), undefined, true).then(function (bytes) {
         // what the page says at this moment: anything typed while the file is being made still has to go in
         snap = { v: {}, t: {} };
@@ -222,7 +222,7 @@
     function openNow(me, fresh) {
       var first = !editor, behind1 = !first && ready, sig = '';
       if (!behind1) setCover('Opening the Word file…');
-      return A.api('GET', jobUrl()).then(function (m) { return m.exists ? m : start(); }).then(function (m) {
+      return A.api('GET', jobUrl()).then(function (m) { return m.exists ? m : start().then(function (r) { first = false; return r; }, function (e) { first = false; throw e; }); }).then(function (m) {
         if (me !== opening) return null;
         META = m; META.wp = m.wp || {}; META.spans = m.spans || {};
         askOff = offList().slice(); sig = figSig(); if (!behind1) openSig = sig;
@@ -1049,7 +1049,17 @@
       if (!ready && front && caret) backTo = caret.pid || backTo;
       broken = false;
       // what was sent a moment ago has to be with the server before the next copy is made from it
-      return (ready ? soon(ask('look').then(sync), 6000).then(function () { if (Date.now() - lastSent > 6000) return null; return soon(ask('flush'), 3000).then(function () { return new Promise(function (ok) { setTimeout(ok, 450); }); }); }) : Promise.resolve()).then(A.saveNow).then(function () { return open(true); });
+      making++; var done = function () { making--; };
+      var p = (ready ? soon(ask('look').then(sync), 6000).then(function () { if (Date.now() - lastSent > 6000) return null; return soon(ask('flush'), 3000).then(function () { return new Promise(function (ok) { setTimeout(ok, 450); }); }); }) : Promise.resolve()).then(A.saveNow).then(function () { return open(true); });
+      p.then(done, done); return p;
+    }
+    /* what the person is told about the Word file */
+    var making = 0, first = false; // first: the file is being made from the template
+    function phase() {
+      if (!on) return null; if (cover.classList.contains('bad') && !cover.hidden) return { k: 'bad', t: lastErr };
+      if (!ready) return { k: first ? 'make' : 'open' };
+      if (next || planned || broken || making || stale()) return { k: 'late' };
+      return { k: syncing || again || behind() ? 'text' : 'ok' };
     }
     var toldAi = -1;
     function showSaved() {
@@ -1071,10 +1081,11 @@
     /* what each line says in the copy of this window: the finished file has to say the same */
     function linesNow() { var o = {}; if (!ready || !DOC) return o; pageParas().forEach(function (x) { if (!x.id || x.off || DOC.t[x.id] === undefined || $('.fld', x.el)) return; var t = norm(SW.pageText(x.el)); if (t) o[x.id] = t; }); return o; } // the page's own words: the file takes them where it says something else
     function finish(toCard, again1) { // toCard: 'review' reads the finished report instead
+      A.step(again1 ? 'Word needed a fresh copy. Trying once more.' : ready && phase().k === 'late' ? 'Word is taking in the last changes.' : 'Comparing every line with the Word file.');
       return (ready ? ask('look').then(function () { return inStep(3); }, function () {}).then(function () { return ask('flush'); }).catch(function () {}) : Promise.resolve()).then(function () { return new Promise(function (ok) { setTimeout(ok, 500); }); }).then(function () { return A.allSaved(15000); }).then(function (ok) {
-        if (!ok) throw new Error('There is no connection at the moment, so the last changes are not in the report yet. Try again when it is back.'); return ready ? ask('pages', { ids: $$('section.sec[data-wp]', page).map(function (s) { return META.wp[s.dataset.wp]; }).filter(Boolean) }).catch(function () { return {}; }) : {}; }).then(function (pg) { return A.api('POST', jobUrl(toCard === 'review' ? '/review' : toCard ? '/card' : '/finished'), { values: valuesNow(), groups: Object.assign(groupsNow(), again1 ? { force: [1] } : {}), pages: pg || {}, using: ready ? using : '', lines: linesNow() }, !toCard); }).catch(function (e) {
+        if (!ok) throw new Error('There is no connection at the moment, so the last changes are not in the report yet. Try again when it is back.'); return ready ? ask('pages', { ids: $$('section.sec[data-wp]', page).map(function (s) { return META.wp[s.dataset.wp]; }).filter(Boolean) }).catch(function () { return {}; }) : {}; }).then(function (pg) { A.step(toCard === 'review' ? 'Checking the finished report.' : 'Making the finished file.'); return A.api('POST', jobUrl(toCard === 'review' ? '/review' : toCard ? '/card' : '/finished'), { values: valuesNow(), groups: Object.assign(groupsNow(), again1 ? { force: [1] } : {}), pages: pg || {}, using: ready ? using : '', lines: linesNow() }, !toCard); }).catch(function (e) {
         // the editor lost touch with its copy: a new one takes what the page has, and then once more
-        if (again1 || !on || !/not finished saving|not in step/.test(e.message)) throw e;
+        if (again1 || !on || !/not finished saving|not in step/.test(e.message)) throw e; A.step('Word needs a fresh copy. This takes a little longer.');
         return open(true).then(function () { return new Promise(function (ok) { var c = 0, t = setInterval(function () { if ((ready && !next && !syncing && !behind()) || ++c > 160 || !on) { clearInterval(t); ok(); } }, 250); }); }).then(function () { return finish(toCard, true); });
       });
     }
@@ -1112,6 +1123,7 @@
       },
       find: function (id) { if (!META) return null; var w = Object.keys(META.wp).filter(function (k) { return META.wp[k] === id; })[0]; return w === undefined ? null : page.querySelector('[data-wp="' + w + '"]'); },
       active: function () { return front; }, /* Word View is in front, but nobody has done anything in it for two minutes */ quiet: function () { return front && ready && Date.now() - touched > 120000; }, running: function () { return on; }, isReady: function () { return on && ready; },
+      phase: phase, retry: function () { $('#ww-retry').click(); }, idle: function () { return Date.now() - touched; },
       failed: function () { return cover.classList.contains('bad') ? lastErr : ''; },
       rendered: function (remote) {
         if (!on) return;

@@ -32,9 +32,25 @@
   function fmtBytes(b) { b = Number(b || 0); return b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(1) + ' MB'; }
   function fmtTime(ts) { return ts ? new Date(ts * 1000).toLocaleString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'; }
 
+  /* what is going on: the chip for the Word file and the panel for work that takes a while */
+  var STAT = window.StrataStatus({
+    root: root, offline: function () { return !!OFF_AT; }, photos: function () { return $$('.wimg.has', pageEl).length; },
+    word: function () {
+      if (!WV || !CUR_JOB || CUR_JOB.gone || $('#tab-workspace').hidden || !BEATS) return null;
+      if (!LEAD && !WV.running()) return PEOPLE.length ? { k: 'away', who: PEOPLE[0].uid === ME ? 'another window' : PEOPLE[0].name.split(' ')[0] + '’s window' } : { k: 'open' };
+      return WV.phase();
+    },
+    retry: function () { if (WV) WV.retry(); },
+    tick: function () {
+      if (IS_SAVING) { SLOW = SLOW || Date.now(); if (Date.now() - SLOW > 6000 && !OFF_AT && !BUSY) showStatus('Saving… slow connection'); } else SLOW = 0;
+      if (!CUR_JOB || !PH || $('#tab-workspace').hidden) return; var l = PH.left(), n = l.n;
+      if (!n || PH.busy()) { STAT.end('photos'); return; }
+      STAT.work('photos', l.down ? n + (n === 1 ? ' photograph waits' : ' photographs wait') + ' for the connection' : 'Saving ' + n + (n === 1 ? ' photograph' : ' photographs'), 'You can go on working. If you close the page, saving goes on when you open the job here again.');
+    }
+  }), SLOW = 0;
   var toastT = 0;
   function toast(msg, stay) {
-    var el = $('#st-toast'); el.textContent = msg; el.hidden = false;
+    var el = $('#st-toast'); el.textContent = msg; el.hidden = false; el.classList.toggle('busy', !!stay);
     clearTimeout(toastT); toastT = setTimeout(function () { el.hidden = true; }, stay ? 90000 : Math.max(2600, 1200 + 55 * String(msg).length));
   }
 
@@ -263,7 +279,9 @@
 
   // ---- Tabs ----
   function showTab(name) {
-    if (name !== 'workspace' && urlJob()) goUrl('');
+    if (name !== 'workspace' && name !== 'locked' && urlJob()) goUrl('');
+    if (name !== 'locked') { clearTimeout(LOCK_T); if (LOCKED) { if (name !== 'workspace') api('GET', '/jobs/' + encodeURIComponent(LOCKED) + '/version?win=' + WIN + '&do=bye').catch(function () {}); LOCKED = ''; document.title = TITLE; } }
+    if (name !== 'workspace') { OPENING++; STAT.end('open'); }
     $$('.st-nav-btn[data-tab]').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === name); });
     if (name !== 'workspace' && !$('#tab-workspace').hidden) leaveJob();
     $$('.st-tab').forEach(function (t) { t.hidden = t.id !== 'tab-' + name; });
@@ -346,15 +364,22 @@
   }
 
   // ---- Jobs Register ----
+  /* who has which job open right now, looked up again while the list is on the screen */
+  var OPEN = {}, OPEN_T = 0;
+  function openSay(id) { return OPEN[id] && OPEN[id].length ? OPEN[id].join(' and ') + (OPEN[id].length > 1 ? ' have' : ' has') + ' this job open right now.\n\n' : ''; }
+  function openBy(l) {
+    if (l) OPEN = l; $$('.jb-open', $('#jobs-list')).forEach(function (n) { var t = openSay(n.dataset.id) ? 'Open now: ' + OPEN[n.dataset.id].join(', ') : ''; if (n.textContent !== t) n.textContent = t; });
+    clearTimeout(OPEN_T); OPEN_T = setTimeout(function again() { if ($('#tab-jobs').hidden) return; if (document.hidden) { OPEN_T = setTimeout(again, 10000); return; } api('GET', '/jobs?only=open').then(function (r) { openBy(r.open || {}); }, function () { openBy(); }); }, 10000);
+  }
   function loadJobs() {
-    $('#jobs-list').innerHTML = 'Loading jobs…';
+    $('#jobs-list').innerHTML = 'Loading jobs…'; clearTimeout(OPEN_T);
     api('GET', '/jobs').then(function (res) {
-      var list = res.jobs || [], find = $('#jobs-find'); find.hidden = list.length < 4 && !find.value;
+      openBy(res.open); var list = res.jobs || [], find = $('#jobs-find'); find.hidden = list.length < 4 && !find.value;
       find.oninput = function () { var q = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean), n = 0; $$('tbody tr', $('#jobs-list')).forEach(function (tr) { var t = tr.dataset.t || '', hit = q.every(function (w) { return t.indexOf(w) >= 0; }); tr.hidden = !hit; if (hit) n++; }); var no = $('.jobs-no', $('#jobs-list')); if (no) no.hidden = n > 0; };
       if (!list.length) { $('#jobs-list').innerHTML = '<p class="st-sub">No jobs yet. Click <strong>+ New Job</strong> to create one.</p>'; return; }
       var rows = list.map(function (j) {
         return '<tr data-t="' + esc([j.address, j.id, j.project_no, j.created_by_name || j.created_by, j.card_title].filter(Boolean).join(' ').toLowerCase()) + '">' +
-          '<td><strong>' + esc(j.address || '(Draft — no address yet)') + '</strong></td>' +
+          '<td><strong>' + esc(j.address || '(Draft — no address yet)') + '</strong><br><span class="jb-open" data-id="' + esc(j.id) + '"></span></td>' +
           '<td><button type="button" class="st-badge id-btn js-copy-id" data-id="' + esc(j.id) + '">' + esc(j.id) + '</button></td>' +
           '<td>' + esc(j.slot_id) + '</td>' +
           '<td>' + esc(j.created_by_name || j.created_by) + '<br><small class="st-sub">' + esc(fmtTime(j.created_at)) + '</small></td>' +
@@ -365,18 +390,18 @@
             '<button type="button" class="st-btn sm dan js-del" data-id="' + esc(j.id) + '">Delete</button>' +
           '</td></tr>';
       }).join('');
-      $('#jobs-list').innerHTML = '<table class="st-tbl"><thead><tr><th>Property Address</th><th>Job ID</th><th>Template</th><th>Created By</th><th>Uploads</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table><p class="st-sub jobs-no" hidden>No job matches that search.</p>'; if (find.value) find.oninput();
+      setTimeout(openBy, 0); $('#jobs-list').innerHTML = '<table class="st-tbl"><thead><tr><th>Property Address</th><th>Job ID</th><th>Template</th><th>Created By</th><th>Uploads</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table><p class="st-sub jobs-no" hidden>No job matches that search.</p>'; if (find.value) find.oninput();
       $$('.js-copy-id', $('#jobs-list')).forEach(function (b) { b.addEventListener('click', function () { copyStr(b.dataset.id, 'Copied Job ID: ' + b.dataset.id); }); });
       $$('.js-open', $('#jobs-list')).forEach(function (b) { b.addEventListener('click', function () { openJob(b.dataset.id); }); });
       $$('.js-purge', $('#jobs-list')).forEach(function (b) {
         b.addEventListener('click', function () {
-          if (!confirm('Purge all raw uploaded files from ' + b.dataset.id + '? Report text and values stay intact.')) return;
+          if (!confirm(openSay(b.dataset.id) + 'Purge all raw uploaded files from ' + b.dataset.id + '? Report text and values stay intact.')) return;
           api('POST', '/jobs/' + encodeURIComponent(b.dataset.id) + '/purge', {}).then(function (r) { toast('Purged ' + r.purged_count + ' files (' + fmtBytes(r.freed_bytes) + ' freed)'); loadJobs(); }, function (e) { toast(e.message); });
         });
       });
       $$('.js-del', $('#jobs-list')).forEach(function (b) {
         b.addEventListener('click', function () {
-          if (!confirm('Delete job ' + b.dataset.id + ' permanently?')) return;
+          if (!confirm(openSay(b.dataset.id) + 'Delete job ' + b.dataset.id + ' permanently?')) return;
           api('DELETE', '/jobs/' + encodeURIComponent(b.dataset.id)).then(function () { toast('Deleted ' + b.dataset.id); loadJobs(); }, function (e) { toast(e.message); });
         });
       });
@@ -464,9 +489,10 @@
   $('#nj-card-cancel').addEventListener('click', njClose);
   $('#nj-cancel').addEventListener('click', njClose);
   $('#nj-create').addEventListener('click', function () {
+    var b = this; if (b.disabled) return; b.disabled = true; b.textContent = 'Creating…'; var end = function () { b.disabled = false; b.textContent = 'Create & Open'; };
     api('POST', '/jobs', { address: $('#nj-addr').value.trim(), slot_id: $('#nj-slot').value }).then(function (job) {
-      $('#nj-addr').value = ''; $('#new-job-bar').hidden = true; openJob(job.id);
-    }, function (e) { toast(e.message); });
+      end(); $('#nj-addr').value = ''; $('#new-job-bar').hidden = true; openJob(job.id);
+    }, function (e) { end(); toast(e.message); });
   });
 
   // ---- Placeholder Figure SVG (exact offline Strata look) ----
@@ -677,9 +703,10 @@
   // ---- Workspace ----
   var OPENING = 0;
   function openJob(jobId) {
-    var me = ++OPENING; leaveJob();
-    Promise.all([loadTemplates(true), loadUserPrefs()]).then(function () { return api('GET', '/jobs/' + encodeURIComponent(jobId)); }).then(jobTpl).then(function (job) {
-      if (me !== OPENING) return;
+    var me = ++OPENING, left = leaveJob(); clearTimeout(LOCK_T); STAT.work('open', 'Opening ' + jobId, '');
+    var enter = Promise.race([left, wait(1500)]).then(function () { return api('GET', '/jobs/' + encodeURIComponent(jobId) + '/version?win=' + WIN + '&do=enter'); }).catch(function () { return null; });
+    Promise.all([loadTemplates(true), loadUserPrefs(), enter]).then(function (r) { if (me === OPENING && r[2] && r[2].locked) return { locked: r[2].locked }; return api('GET', '/jobs/' + encodeURIComponent(jobId)).then(jobTpl); }).then(function (job) {
+      if (me !== OPENING) return; STAT.end('open'); if (job.locked) { locked(jobId, job.locked.name, 'wait'); return; }
       CUR_JOB = job; known(job, true); PHO0 = null; TOPV = job.version; EDITS = 0; NEW_F = {}; DOCS_SIG = ''; goUrl('job/' + encodeURIComponent(job.id));
       preloadJobImages(job);
       UNDO_STACK = []; REDO_STACK = []; updateUndoBtns();
@@ -693,9 +720,56 @@
       var pop = $('#btn-popout');
       if (pop) pop.href = (window.OC && OC.generateUrl) ? OC.generateUrl('/apps/strata/job/' + encodeURIComponent(job.id) + '?standalone=1') : ('?standalone=1');
     }, function (e) {
-      if (me !== OPENING) return; toast('Could not open job: ' + e.message);
-      if (e.off) setTimeout(function () { if (me === OPENING && !CUR_JOB) openJob(jobId); }, 5000);
+      if (me !== OPENING) return;
+      if (e.off) { STAT.work('open', 'Opening ' + jobId, e.out ? 'You are signed out. Sign in in another tab.' : 'No connection. Trying again every few seconds.'); setTimeout(function () { if (me === OPENING && $('#tab-workspace').hidden) openJob(jobId); }, 5000); return; }
+      STAT.bad('open', 'Could not open ' + jobId, e.message, function () { openJob(jobId); });
     });
+  }
+
+  // ---- One person at a time (a setting for admins) ----
+  var LOCK_T = 0, LOCKED = '', TITLE = document.title;
+  /* how: 'wait' somebody else has the job | 'lost' somebody took it while this window had no connection | 'given' handed over after a long pause */
+  function locked(id, who, how, unsaved1) {
+    var first = who.split(' ')[0]; showTab('locked'); goUrl('job/' + encodeURIComponent(id), true); LOCKED = id; clearTimeout(LOCK_T); var me = OPENING;
+    $('#lk-title').textContent = how === 'given' ? who + ' has taken over ' + id : who + ' has ' + id + ' open';
+    $('#lk-text').textContent = how === 'given' ? 'Nobody had touched the job here for a while and ' + first + ' was waiting for it. Everything you wrote is saved.' : how === 'lost' ? 'Only one person at a time can work in a job, so it is closed here. ' + (unsaved1 ? 'Your last words could not be saved. They are kept in this browser and come back when you open the job here again.' : 'Everything you wrote is saved.') : 'Only one person at a time can work in a job. ' + first + ' can see that you are waiting. If nobody touches the job for 10 minutes, it is saved and handed to you.';
+    $('#lk-open').hidden = true; document.title = TITLE;
+    var line = function (t, spin) { $('#lk-wait').hidden = !t; $('#lk-wait span').textContent = t; $('#lk-wait .ww-spin').style.display = spin ? '' : 'none'; };
+    var free = function () { line(how === 'wait' ? '' : 'The job is free again.', false); $('#lk-open').hidden = false; $('#lk-title').textContent = id + ' is free now'; $('#lk-text').textContent = ''; document.title = 'Free now: ' + id; };
+    var ask = function () {
+      if ($('#tab-locked').hidden || LOCKED !== id || me !== OPENING) return; var again = function () { LOCK_T = setTimeout(ask, 4000); };
+      // only somebody who is waiting for it is announced to the other one
+      api('GET', how === 'wait' ? '/jobs/' + encodeURIComponent(id) + '/version?win=' + WIN + '&do=wait' : '/jobs?only=open').then(function (v) {
+        if ($('#tab-locked').hidden || LOCKED !== id || me !== OPENING) return;
+        var has = how === 'wait' ? v.locked && v.locked.name : ((v.open || {})[id] || [])[0];
+        if (has) { if (how === 'wait' && has !== who) { locked(id, has, how); return; } line(how === 'wait' ? 'Waiting. The job opens here by itself as soon as it is free.' : has + ' is working in it now.', how === 'wait'); again(); return; }
+        if (how === 'wait' && !document.hidden) { openJob(id); return; }
+        free(); if (how === 'wait') again(); else LOCK_T = setTimeout(ask, 8000);
+      }, function (e) { if (e.status === 404) { line('This job has been deleted.', false); return; } line('No connection. Trying again every few seconds.', true); again(); });
+    };
+    line(how === 'wait' ? 'Waiting. The job opens here by itself as soon as it is free.' : '', how === 'wait'); LOCK_T = setTimeout(ask, how === 'wait' ? 3000 : 1500);
+  }
+  $('#lk-open').addEventListener('click', function () { if (LOCKED) openJob(LOCKED); });
+  $('#lk-back').addEventListener('click', function () { showTab('jobs'); });
+  /* somebody waits for the job that is open here */
+  var KNOCK = '', ACT = Date.now(), GIVING = false, AWAY = 600000;
+  ['pointerdown', 'pointermove', 'keydown', 'wheel'].forEach(function (n) { document.addEventListener(n, function () { ACT = Date.now(); }, { capture: true, passive: true }); });
+  function knocked(l) {
+    var t = (l || []).join(' and '), n = $('#ws-knock'); n.hidden = !t; if (!t) { KNOCK = ''; return; }
+    n.textContent = t.split(' ')[0] + (l.length > 1 ? ' and others are waiting' : ' is waiting'); n.title = t + (l.length > 1 ? ' want' : ' wants') + ' to open this job. It is free when you go back to Jobs or close this page.';
+    if (KNOCK !== t) { KNOCK = t; toast(t + (l.length > 1 ? ' are' : ' is') + ' waiting to open this job. It is free when you go back to Jobs.'); }
+    if (GIVING || BUSY || OFF_AT || Date.now() - ACT < AWAY || (WV && WV.active() && WV.idle() < AWAY)) return;
+    // nobody has been here for a long time: everything is saved, then the one who waits gets it
+    var id = CUR_JOB.id, t0 = Date.now(), here = function () { return CUR_JOB && CUR_JOB.id === id && ACT < t0 && !$('#tab-workspace').hidden; }; GIVING = true;
+    var d = document.querySelector('#st-obs .ob-done'); if (d) d.click();
+    (function w() { if (here() && (PH && (PH.busy() || PH.pending())) && Date.now() - t0 < 120000) return wait(500).then(w); return Promise.resolve(); })()
+      .then(function () { return here() && !(PH && (PH.busy() || PH.pending())) ? allSaved(15000) : false; })
+      .then(function (ok) { GIVING = false; if (ok && here()) { $('#st-modal-close').click(); locked(id, l[0], 'given'); } }, function () { GIVING = false; });
+  }
+  /* somebody else has the job, although it is open here: this window had no connection for a while, or the setting was just switched on */
+  function thrown(who) {
+    if (GIVING) return; GIVING = true; var id = CUR_JOB.id; stopPoll(); if (WV) { setView(false); }
+    allSaved(15000).then(function (ok) { GIVING = false; if (CUR_JOB && CUR_JOB.id === id && !$('#tab-workspace').hidden) locked(id, who, 'lost', !ok); }, function () { GIVING = false; startPoll(); });
   }
 
   /* a job keeps the template version it started with: fetch that one when the template has been changed since */
@@ -2146,6 +2220,7 @@
   /* closing the window straight after typing: the last words still go up */
   window.addEventListener('pagehide', function () {
     try { sessionStorage.setItem('strata:win', WIN); } catch (e) {}
+    if (LOCKED) try { fetch(API_BASE + '/jobs/' + encodeURIComponent(LOCKED) + '/version?win=' + WIN + '&do=bye', { keepalive: true, credentials: 'same-origin', headers: { 'requesttoken': reqToken() } }).catch(function () {}); } catch (e) {}
     if (!CUR_JOB || CUR_JOB.gone || $('#tab-workspace').hidden) return; keepNow();
     var send = function (m, p, b) { try { fetch(API_BASE + '/jobs/' + encodeURIComponent(CUR_JOB.id) + p, { method: m, keepalive: true, credentials: 'same-origin', headers: { 'requesttoken': reqToken(), 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: b }).catch(function () {}); } catch (e) {} };
     if (unsaved()) { giveIds(); var body = body0(), t = JSON.stringify(body); if (new Blob([t]).size > 60000 && body.state) { WKEYS.forEach(function (k) { delete body.state[k]; }); t = JSON.stringify(body); } if (new Blob([t]).size < 63000) send('PATCH', '', t); }
@@ -2154,8 +2229,8 @@
   window.addEventListener('beforeunload', function (e) { if (CUR_JOB && !CUR_JOB.gone && !$('#tab-workspace').hidden && (IS_SAVING || unsaved() || (PH && PH.pending()))) { e.preventDefault(); e.returnValue = ''; } });
   /* leaving a job inside Strata */
   function leaveJob() {
-    if (!CUR_JOB) return; if (WV) { if (WV.running()) WV.sync(); setView(false); } saveNow(); if (WV) WV.stop(); stopPoll(); hold([]);
-    api('GET', '/jobs/' + encodeURIComponent(CUR_JOB.id) + '/version?win=' + WIN + '&do=bye').catch(function () {}); LEAD = false; netBar('');
+    if (!CUR_JOB) return Promise.resolve(); if (WV) { if (WV.running()) WV.sync(); setView(false); } saveNow(); if (WV) WV.stop(); stopPoll(); hold([]);
+    LEAD = false; netBar(''); knocked([]); ['word', 'docs', 'photos'].forEach(STAT.end); return api('GET', '/jobs/' + encodeURIComponent(CUR_JOB.id) + '/version?win=' + WIN + '&do=bye').catch(function () {});
   }
   $('#ws-addr').addEventListener('change', function () {
     if (!CUR_JOB) return;
@@ -2267,6 +2342,7 @@
     return BEATING = api('GET', '/jobs/' + encodeURIComponent(id) + '/version?win=' + WIN + '&at=' + encodeURIComponent(myLine()) + '&front=' + (WV && WV.active() && !WV.quiet() ? 1 : BUSY ? 2 : 0) + (docs ? '&docs=1' : '') + (d ? '&do=' + d : '')).then(function (v) {
       BEATING = false; if (!CUR_JOB || CUR_JOB.id !== id) return null;
       if (OFF_AT) { lineUp(); saveNow(); }
+      if (v.locked) { thrown(v.locked.name); return v; } knocked(v.knock);
       hold(v.people || []);
       if (v.version > CUR_JOB.version && !IS_SAVING) pull();
       if (v.wait && WISH) WISH_T = Date.now();
@@ -2295,8 +2371,8 @@
   }
   function getLead() {
     if (LEAD) return Promise.resolve(); if (WISH) return WISH; var t0 = WISH_T = Date.now(), said = false;
-    var go = function () { return beat('want').then(function (v) { if (LEAD) return null; if (v && v.busy) throw new Error(v.busy + ' is working in Word View. Ask ' + v.busy.split(' ')[0] + ' to go back to Simplified View first. After two minutes without typing it goes by itself.'); if (!v && Date.now() - t0 > 4000 || Date.now() - WISH_T > 40000) throw new Error('No connection to the Word file. Try again in a moment.'); if (!said && Date.now() - t0 > 900) { said = true; toast('Getting the Word file from the other window…'); } return wait(800).then(go); }); };
-    WISH = go(); WISH.then(function () { WISH = null; }, function () { WISH = null; }); return WISH;
+    var go = function () { return beat('want').then(function (v) { if (LEAD) return null; if (v && v.busy) throw new Error(v.busy + ' is working in Word View. Ask ' + v.busy.split(' ')[0] + ' to go back to Simplified View first. After two minutes without typing it goes by itself.'); if (!v && Date.now() - t0 > 4000 || Date.now() - WISH_T > 40000) throw new Error('No connection to the Word file. Try again in a moment.'); if (!said && Date.now() - t0 > 900) { said = true; toast('Getting the Word file from the other window…', true); } return wait(800).then(go); }); };
+    var end = function () { WISH = null; if (said && /^Getting the Word/.test($('#st-toast').textContent)) $('#st-toast').hidden = true; }; WISH = go(); WISH.then(end, end); return WISH;
   }
   /* the line somebody else is typing in is theirs for that moment. Marked with a style of its own, so nothing of it is saved in the text */
   var HELD = {}, heldCss = document.createElement('style'); document.head.appendChild(heldCss);
@@ -2321,7 +2397,7 @@
   function startPoll() { stopPoll(); BEATS = 0; var me = ++POLLS; (function go() { beat().then(function () { if (POLLS !== me || !CUR_JOB || CUR_JOB.gone) return; POLL_TIMER = setTimeout(go, OFF_AT ? 3000 : PEOPLE.length ? 1300 : 4000); }); })(); }
   function stopPoll() { POLLS++; clearTimeout(POLL_TIMER); POLL_TIMER = 0; }
   document.addEventListener('visibilitychange', function () { if (!document.hidden && CUR_JOB && !$('#tab-workspace').hidden) beat(); });
-  $('#ws-refresh').addEventListener('click', function () { TYPED = 0; saveNow().then(pull).then(function () { if (!OFF_AT) toast('Up to date'); }); });
+  $('#ws-refresh').addEventListener('click', function () { var b = this, end = function () { b.disabled = false; b.textContent = 'Refresh'; }; TYPED = 0; b.disabled = true; b.textContent = 'Refreshing…'; saveNow().then(pull).then(function () { end(); toast(OFF_AT ? 'No connection. Try again when it is back' : 'Up to date'); }, end); });
 
   // Floating Documents popover (anchored cleanly below Documents button) + Inline Preview
   function previewDoc(d) {
@@ -2381,12 +2457,13 @@
   function uploadFiles(fileList) {
     if (!CUR_JOB || !fileList || !fileList.length) return;
     var arr = Array.prototype.slice.call(fileList);
+    var id = CUR_JOB.id, n = 0;
     arr.reduce(function (p, f) {
       return p.then(function () {
-        var fd = new FormData(); fd.append('file', f);
-        return api('POST', '/jobs/' + encodeURIComponent(CUR_JOB.id) + '/docs', fd).then(function (doc) { CUR_JOB.docs = CUR_JOB.docs || []; CUR_JOB.docs.unshift(doc); });
+        var fd = new FormData(); fd.append('file', f); if (CUR_JOB && CUR_JOB.id === id) STAT.work('docs', arr.length > 1 ? 'Uploading file ' + (n + 1) + ' of ' + arr.length : 'Uploading the file', (f.name || 'Pasted file') + ' (' + fmtBytes(f.size) + ')');
+        return api('POST', '/jobs/' + encodeURIComponent(id) + '/docs', fd).then(function (doc) { n++; if (!CUR_JOB || CUR_JOB.id !== id) return; CUR_JOB.docs = CUR_JOB.docs || []; CUR_JOB.docs.unshift(doc); });
       });
-    }, Promise.resolve()).then(function () { renderJobDocs(); toast('Uploaded ' + arr.length + ' file(s)'); }, function (e) { toast('Upload failed: ' + e.message); });
+    }, Promise.resolve()).then(function () { STAT.end('docs'); renderJobDocs(); toast(arr.length === 1 ? 'File uploaded' : arr.length + ' files uploaded'); }, function (e) { renderJobDocs(); STAT.bad('docs', (n ? n + ' of ' + arr.length + ' files uploaded. ' : '') + '“' + ((arr[n] || {}).name || 'The file') + '” was not', e.message, function () { uploadFiles(arr.slice(n)); }); });
   }
   $('#ws-docs-btn').addEventListener('click', function (e) {
     e.stopPropagation();
@@ -2439,7 +2516,6 @@
       $('#ws-docs-drawer').style.right = Math.max(12, window.innerWidth - r.right) + 'px';
       $('#ws-docs-drawer').hidden = false;
     }
-    toast('Uploading pasted file…');
     uploadFiles(files);
   });
   $('#ws-purge-docs').addEventListener('click', function () {
@@ -2464,26 +2540,29 @@
   function finishWord(toCard) {
     $('#ws-status').textContent = toCard ? 'Saving to the card…' : 'Getting the Word file…';
     return WV.finish(toCard).then(function (r) {
+      STAT.end('word');
       if (toCard) { toast(r.loose ? 'Saved in the card’s folder: ' + r.name + '. It shows on the card at the next change there.' : 'Saved on the Deck card: ' + r.name); var id = CUR_JOB.id; api('GET', '/jobs/' + encodeURIComponent(id)).then(function (j) { if (CUR_JOB && CUR_JOB.id === id) { CUR_JOB.docs = j.docs; renderJobDocs(); } }, function () {}); } else saveBlob(r, wordName());
       STAY = Date.now() + 4000; $('#ws-status').textContent = toCard ? 'On the card' : 'Word file downloaded'; if (!toCard) toast('Word file downloaded. Page numbers in the contents list are counted by the editor here; in Word, click the list and press F9 to count them again.');
       var l = WV.apart(), miss = PH ? PH.missing() : [];
       var gaps = miss.length ? '<p>This is still open:</p><ul>' + miss.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' : '';
       if (!l.length && gaps) openModal('Before you send it', gaps);
       if (l.length) openModal('Check these lines in the Word file', gaps + '<p>' + (l.length === 1 ? 'One line' : l.length + ' lines') + ' could not be matched with the Word file. Compare them before you send it:</p><ul>' + l.slice(0, 20).map(function (t) { return '<li>' + esc(t.slice(0, 220)) + '</li>'; }).join('') + '</ul>');
-    }, function (e) { $('#ws-status').textContent = 'Not finished'; toast(e.message); });
+    }, function (e) { $('#ws-status').textContent = 'Not finished'; if ($('#tab-workspace').hidden) { STAT.end('word'); toast(e.message); return; } STAT.bad('word', toCard ? 'Not saved to the card' : 'No Word file was made', e.message, function () { whenWord(function () { return finishWord(toCard); }, toCard ? 'Saving to the card…' : 'Getting the Word file…'); }); });
   }
   /* the last look at the finished report: what Strata finds by itself, and what the assistant found */
   function whenWord(run, busy, bad) {
-    $('#ws-status').textContent = busy; bad = bad || function () {};
-    allSaved(15000).then(function (ok) { if (!ok) throw new Error(OFF_WHY && OFF_WHY.out ? 'You are signed out, so the last changes are not in the report yet. Sign in in another tab and try again.' : 'There is no connection at the moment, so the last changes are not in the report yet. Try again when it is back.'); return getLead(); }).then(function () { BUSY++; var free1 = function () { BUSY = Math.max(0, BUSY - 1); }; setTimeout(free1, 420000); whenWord1(function () { var r = run(); (r && r.then ? r.then(free1, free1) : free1()); }, busy, function (m) { free1(); bad(m); }); }).catch(function (e) { showStatus(OFF_AT ? 'No connection' : 'Not finished'); toast(e.message); bad(e.message); });
+    if (STAT.busy('word') || BUSY) { var one = 'One moment, the Word file is already being made'; toast(one); if (bad) bad(one + '. Open this again when it is done.'); return; }
+    $('#ws-status').textContent = busy; var bad0 = bad; bad = function (m) { if (bad0) { STAT.end('word'); bad0(m); } else STAT.bad('word', 'No Word file was made', m, function () { whenWord(run, busy); }); };
+    STAT.work('word', busy.replace('…', ''), 'Saving your last changes.'); if (!LEAD) setTimeout(function () { if (!LEAD) STAT.step('word', 'Getting the Word file from the other window.'); }, 1200);
+    allSaved(15000).then(function (ok) { if (!ok) throw new Error(OFF_WHY && OFF_WHY.out ? 'You are signed out, so the last changes are not in the report yet. Sign in in another tab and try again.' : 'There is no connection at the moment, so the last changes are not in the report yet. Try again when it is back.'); return getLead(); }).then(function () { BUSY++; var free1 = function () { BUSY = Math.max(0, BUSY - 1); }; setTimeout(free1, 420000); whenWord1(function () { var r = run(); (r && r.then ? r.then(free1, free1) : free1()); }, busy, function (m) { free1(); bad(m); }); }).catch(function (e) { showStatus(OFF_AT ? 'No connection' : 'Not finished'); bad(e.message); });
   }
   function whenWord1(run, busy, bad) {
     if (STARTING) { setTimeout(function () { if (CUR_JOB) whenWord1(run, busy, bad); }, 250); return; }
-    WV.start(); $('#ws-status').textContent = busy;
+    WV.start(); $('#ws-status').textContent = busy; if (!WV.isReady()) STAT.step('word', 'Waiting until Word has opened.');
     var id = CUR_JOB.id, n = 0, t = setInterval(function () {
-      if (!CUR_JOB || CUR_JOB.id !== id || !WV.running()) { clearInterval(t); return; }
+      if (!CUR_JOB || CUR_JOB.id !== id || !WV.running()) { clearInterval(t); STAT.end('word'); return; }
       if (WV.isReady()) { clearInterval(t); WV.sync().then(run); }
-      else if (++n > 360 || (WV.failed() && n > 60)) { clearInterval(t); $('#ws-status').textContent = 'Not finished'; toast(WV.failed() || 'The Word layer did not open in time. Try again.'); bad(WV.failed() || 'The Word file did not open in time. Try again.'); }
+      else if (++n > 360 || (WV.failed() && n > 60)) { clearInterval(t); $('#ws-status').textContent = 'Not finished'; bad(WV.failed() || 'The Word file did not open in time. Try again.'); }
     }, 250);
   }
   /* click on a finding: the window closes and the line is shown */
@@ -2503,10 +2582,10 @@
     $('#rv-copy').addEventListener('click', function () { navigator.clipboard.writeText(say).then(function () { toast('Copied for the chat'); }, function () {}); });
     whenWord(function () {
       return WV.finish('review').then(function (r) {
-        $('#ws-status').textContent = 'Synced'; var el = $('#rv-own'); if (!el) return;
+        STAT.end('word'); $('#ws-status').textContent = 'Synced'; var el = $('#rv-own'); if (!el) return;
         var gaps = (PH ? PH.missing() : []).filter(function (t) { return !/no picture|no caption|is not filled in$/.test(t); }).map(function (t) { var f = /^Figure\s*(\d+)/.exec(t); return { level: 'fix', where: /is not complete: |looks too short: /.test(t) ? 'Cover' : '', what: (f || /^The drawing/.test(t) ? 'No picture yet: ' : '') + t, go: f ? 'figure[data-fig="fig' + f[1] + '"]' : /^The drawing/.test(t) ? 'p.drawhere' : /is not complete: |looks too short: /.test(t) ? '.cover .v[data-f="' + (/^The job/.test(t) ? 'project_no' : /^The addr/.test(t) ? 'address' : 'client') + '"]' : '.ph-open' }; });
         el.outerHTML = '<h3>Checked by Strata</h3>' + (r.notes || []).map(function (t) { return '<p class="st-sub">' + esc(t) + '</p>'; }).join('') + (both(r.checks.concat(gaps)) || '<p>Nothing left over, missing or out of place.</p>');
-      }, function (e) { $('#ws-status').textContent = 'Not finished'; var el = $('#rv-own'); if (el) el.textContent = e.message; });
+      }, function (e) { STAT.end('word'); $('#ws-status').textContent = 'Not finished'; var el = $('#rv-own'); if (el) el.textContent = e.message; });
     }, 'Reading the finished report…', function (m) { var el = $('#rv-own'); if (el) el.textContent = m; });
   }
   function showChanges() {
@@ -2635,7 +2714,7 @@
       closeMenus: function () { $('#st-menu').hidden = true; $('#ws-docs-drawer').hidden = true; },
       updateCounts: updateCounts, choices: choicesFor, copySection: copySectionRich,
       setFill: function (k, f) { CUR_JOB.fill = CUR_JOB.fill || {}; CUR_JOB.fill.f = CUR_JOB.fill.f && !Array.isArray(CUR_JOB.fill.f) ? CUR_JOB.fill.f : {}; CUR_JOB.fill.f[k] = f; NEW_F[k] = f; },
-      photoRows: function (idOf) { return PH ? PH.rows(idOf) : []; }, ownPics: function (idOf, headOf) { return PH ? PH.ownPics(idOf, headOf) : []; }, titles: titles, setTitle: setTitle,
+      step: function (t) { STAT.step('word', t); }, photoRows: function (idOf) { return PH ? PH.rows(idOf) : []; }, ownPics: function (idOf, headOf) { return PH ? PH.ownPics(idOf, headOf) : []; }, titles: titles, setTitle: setTitle,
       setAddress: function (a) { CUR_JOB.address = a; $('#ws-addr').value = a; },
       barFor: function (p) {
         var ik = itemKind(p); if (!ik) return false; // Word has its own copying
@@ -2748,12 +2827,12 @@
     $('#adm-proc-in').addEventListener('change', function () {
       var f = this.files && this.files[0]; this.value = ''; if (!f) return;
       var fd = new FormData(); fd.append('file', f);
-      api('POST', '/admin/templates', fd).then(function () { toast('Processed Template uploaded'); loadAdminTemplates(); }, function (e) { toast(e.message); });
+      STAT.work('admin', 'Uploading the processed template', f.name + ' (' + fmtBytes(f.size) + ')'); api('POST', '/admin/templates', fd).then(function () { STAT.end('admin'); toast('Processed Template uploaded'); loadAdminTemplates(); }, function (e) { STAT.bad('admin', 'The template was not uploaded', e.message); });
     });
     $('#adm-src-in').addEventListener('change', function () {
       var f = this.files && this.files[0]; this.value = ''; if (!f || !uploadTargetSlot) return;
       var fd = new FormData(); fd.append('file', f);
-      api('POST', '/admin/templates/' + encodeURIComponent(uploadTargetSlot) + '/source', fd).then(function () { toast('Source Template (.docx) uploaded'); loadAdminTemplates(); }, function (e) { toast(e.message); });
+      STAT.work('admin', 'Uploading the Word template', f.name + ' (' + fmtBytes(f.size) + ')'); api('POST', '/admin/templates/' + encodeURIComponent(uploadTargetSlot) + '/source', fd).then(function () { STAT.end('admin'); toast('Source Template (.docx) uploaded'); loadAdminTemplates(); }, function (e) { STAT.bad('admin', 'The template was not uploaded', e.message); });
     });
   }
 
@@ -2778,12 +2857,13 @@
     $('#adm-add-dl').addEventListener('click', function () { $('#adm-dl-in').click(); });
     $('#adm-dl-in').addEventListener('change', function () {
       var arr = Array.prototype.slice.call(this.files || []); this.value = '';
-      arr.reduce(function (p, f) { return p.then(function () { var fd = new FormData(); fd.append('file', f); return api('POST', '/admin/downloads', fd); }); }, Promise.resolve())
-        .then(function () { toast('Uploaded ' + arr.length + ' file(s)'); loadAdminDownloads(); }, function (e) { toast(e.message); });
+      arr.reduce(function (p, f, i) { return p.then(function () { STAT.work('admin', 'Uploading file ' + (i + 1) + ' of ' + arr.length, f.name + ' (' + fmtBytes(f.size) + ')'); var fd = new FormData(); fd.append('file', f); return api('POST', '/admin/downloads', fd); }); }, Promise.resolve())
+        .then(function () { STAT.end('admin'); toast('Uploaded ' + arr.length + ' file(s)'); loadAdminDownloads(); }, function (e) { STAT.bad('admin', 'Not every file was uploaded', e.message); loadAdminDownloads(); });
     });
   }
 
   function drawWord(p) {
+    $('#adm-word-state').textContent = 'Checking…'; $('#adm-word-state').className = 'st-badge';
     p.then(function (r) {
       $('#adm-word-url').value = r.url || ''; $('#adm-word-inside').value = r.inside || ''; $('#adm-word-self').value = r.self || '';
       $('#adm-word-secret').value = ''; $('#adm-word-secret').placeholder = r.has_secret ? 'Saved. Type to replace it.' : 'Shared key';
@@ -2798,7 +2878,7 @@
     if (!IS_ADMIN) return;
     api('GET', '/admin/access').then(function (res) {
       var cfg = res.config || {}, dir = res.directory || {};
-      $('#adm-allow-all').checked = !!cfg.allow_all;
+      $('#adm-allow-all').checked = !!cfg.allow_all; $('#adm-one').checked = !!cfg.one_person;
       $('#adm-clients').value = (cfg.client_names || []).join('\n');
       $('#adm-users').innerHTML = (dir.users || []).map(function (u) {
         var chk = u.is_admin || (cfg.allowed_users || []).indexOf(u.uid) >= 0;
@@ -2825,6 +2905,10 @@
       var users = $$('.js-au:checked').filter(function (c) { return !c.disabled; }).map(function (c) { return c.value; });
       var groups = $$('.js-ag:checked').map(function (c) { return c.value; });
       api('PUT', '/admin/access', { allow_all: $('#adm-allow-all').checked, allowed_users: users, allowed_groups: groups }).then(function () { toast('Access rules saved'); }, function (e) { toast(e.message); });
+    });
+    $('#adm-one').addEventListener('change', function () {
+      var c = this, want = c.checked; c.disabled = true;
+      api('PUT', '/admin/access', { one_person: want }).then(function (r) { c.disabled = false; c.checked = !!r.one_person; toast(r.one_person ? 'One person at a time from now on' : 'Several people can work in one job now'); }, function (e) { c.disabled = false; c.checked = !want; toast(e.message); });
     });
     $('#adm-save-clients').addEventListener('click', function () {
       api('PUT', '/admin/access', { client_names: $('#adm-clients').value.split('\n') }).then(function (r) { $('#adm-clients').value = r.client_names.join('\n'); toast('Client names saved'); }, function (e) { toast(e.message); });
