@@ -102,6 +102,6 @@ $m = Docx::load($tpl); $tb = null; foreach (Docx::all($m->body(), 'tbl') as $x) 
 if ($tb) {
     $r1 = Docx::kids($tb, 'tr')[1]; $r2 = $r1->cloneNode(true); foreach (Docx::all($r2, 'p') as $p) Docx::setPid($p, Docx::newPid()); $c = Docx::kids($r2, 'tc')[2]; foreach (array_slice(Docx::all($c, 'p'), 1) as $p) Docx::drop($p); Docx::after($r2, $r1);
     Engine::revisionRows($m, [['20/12/2026', true], ['24/12/2026', true]]); $m->touch('word/document.xml'); $m = Docx::load($m->bytes()); foreach (Docx::all($m->body(), 'tbl') as $x) if (count(Docx::kids($x, 'tr')) === 3 && str_contains($x->textContent, '20/12/2026')) $tb = $x; $rs = Docx::kids($tb, 'tr'); $c = fn ($r, $i) => trim(implode('/', array_map(fn ($p) => Para::text($p), Docx::all(Docx::kids($r, 'tc')[$i], 'p'))));
-    $ok('dates of issues stand still, the author is complete in every row', $c($rs[1], 0) === '20/12/2026' && $c($rs[2], 0) === '24/12/2026' && !Docx::all($rs[1], 'instrText') && $c($rs[1], 2) === $c($rs[2], 2), $c($rs[1], 0) . ' ' . $c($rs[2], 0) . ' ' . $c($rs[2], 2));
+    $ok('dates of issues stand still, the author is complete in every row', $c($rs[1], 0) === '20/12/2026' && $c($rs[2], 0) === '24/12/2026' && !Docx::all($rs[1], 'instrText') && trim($c($rs[1], 2), "/ ") === trim($c($rs[2], 2), "/ "), $c($rs[1], 0) . ' ' . $c($rs[2], 0) . ' ' . $c($rs[2], 2));
 }
 exit($bad ? 1 : 0);

@@ -5,7 +5,7 @@ $displayName = (string)($_['displayName'] ?? $uid);
 $isAdmin = !empty($_['isAdmin']);
 $initialJobId = (string)($_['initialJobId'] ?? '');
 $standalone = !empty($_['standalone']);
-$appVersion = (string)($_['appVersion'] ?? '9.15.0');
+$appVersion = (string)($_['appVersion'] ?? '9.16.0');
 ?>
 <div id="strata-root"
      class="strata-shell<?php echo $standalone ? ' strata-standalone' : ''; ?>"

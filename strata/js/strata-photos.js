@@ -405,7 +405,7 @@
     }
     OB = global.StrataObs(A, { pairs: pairs, key: key, spec: specOf, figs: figs, rowsFor: rowsFor, caption: caption, changed: changed, render: render, allBad: allBad });
     return {
-      render: function () { render.mine = false; try { render(); } finally { render.mine = true; } }, bar: bar, open: function (o) { OB.open(o); }, busy: function () { return OB.isOpen(); }, debug: OB.debug, again: function () { OB.again(); }, reload: function () { $$('.wimg.has', page).forEach(function (w) { var b = w.style.backgroundImage; if (b) { w.style.backgroundImage = 'none'; void w.offsetWidth; w.style.backgroundImage = b; } }); },
+      render: function () { render.mine = false; try { render(); } finally { render.mine = true; } }, bar: bar, open: function (o) { OB.open(o); }, busy: function () { return OB.isOpen(); }, debug: OB.debug, again: function () { OB.again(); }, resume: function () { OB.resume(); }, reload: function () { $$('.wimg.has', page).forEach(function (w) { var b = w.style.backgroundImage; if (b) { w.style.backgroundImage = 'none'; void w.offsetWidth; w.style.backgroundImage = b; } }); },
       addAfter: addAfter, own: ownPic, numbers: figNumbers, uploading: function () { return busy; }, pending: function () { return busy || OB.pending(); },
       /* pasted while the mouse is over a frame: the picture goes in there */
       pasteAt: function (files, el) {
@@ -426,7 +426,7 @@
       /* pictures the report still waits for, in words */
       missing: function () {
         var o = [], on = function (n) { return !n.closest('.sec.off,.blk.off'); }, F = ((A.job().fill || {}).f) || {};
-        [['project_no', 'The job number'], ['address', 'The address'], ['client', 'The client']].forEach(function (x) { if (!$('.v[data-f="' + x[0] + '"]', page)) return; var v = String((F[x[0]] || {}).v || '').trim(); if (!v || /^X[A-Za-z0-9]+X$/.test(v)) o.push(x[1] + ' is not filled in'); else if (/x{2,}|\?{2,}|_{2,}/i.test(v)) o.push(x[1] + ' is not complete: ' + v.slice(0, 80)); });
+        [['project_no', 'The job number'], ['address', 'The address'], ['client', 'The client']].forEach(function (x) { if (!$('.v[data-f="' + x[0] + '"]', page)) return; var v = String((F[x[0]] || {}).v || '').trim(); if (!v || /^X[A-Za-z0-9]+X$/.test(v)) o.push(x[1] + ' is not filled in'); else if (/x{2,}|\?{2,}|_{2,}/i.test(v)) o.push(x[1] + ' is not complete: ' + v.slice(0, 80)); else if (x[0] === 'project_no' && /^\d{1,4}$/.test(v)) o.push(x[1] + ' looks too short: ' + v); });
         $$('figure.fig', page).filter(on).forEach(function (f) { var i = $('img.base', f); if (i && i.alt === 'Placeholder picture') o.push(A.clean(A.text($('.cap', f) || f)).slice(0, 120)); });
         var L = pairs().filter(function (x) { return on(x.p); }), no = [], gap = []; L.forEach(function (x, i) { if (!specOf(x.p)) (blank(x) ? gap : no).push(i + 1); });
         if (L.length && L.every(blank)) o.push('Photographs: none have been added');

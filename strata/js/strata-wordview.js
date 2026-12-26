@@ -235,7 +235,7 @@
       }).catch(function (e) {
         if (me !== opening) return; lastErr = e.message; var down = e.off || A.offline() || /could not be reached/.test(e.message);
         if (behind1 && ready) { if (down || ++late < 4) later(down ? 8000 : 6000, true); else A.toast('Word could not be brought up to date: ' + e.message); return; }
-        if (down || ++late < 4) { setCover(down ? 'No connection to the Word file. It opens as soon as the connection is back.' : 'Opening the Word file…'); clearTimeout(reopenT); reopenT = setTimeout(function () { if (on && !ready) open(fresh); }, down ? 5000 : 3000); } else setCover(e.message, true);
+        if (down || ++late < 4) { setCover(down ? 'No connection to the Word file. It opens as soon as the connection is back.' : 'Opening the Word file…'); clearTimeout(reopenT); planned = false; reopenT = setTimeout(function () { if (on && !ready) open(fresh); }, down ? 5000 : 3000); } else setCover(e.message, true);
       });
     }
     function mount(cfg) {
@@ -308,7 +308,7 @@
     var watchT = 0, late = 0, slow = false; // slow: a connection that needs more time than that
     function drop(ed, h) { try { ed.destroyEditor(); } catch (e) {} h.remove(); }
     function close() {
-      opening++; late = 0; clearTimeout(reopenT); clearTimeout(watchT); dropNext();
+      opening++; late = 0; clearTimeout(reopenT); planned = false; clearTimeout(watchT); dropNext();
       if (editor) drop(editor, holder);
       editor = holder = src = DOC = META = null; ready = false; key = using = ''; ignore = {}; dels = {}; forced = {}; bar.hidden = true; A.closeCard(); setCover('');
     }
@@ -317,6 +317,8 @@
     function figSig() { var f = (A.job().fill && A.job().fill.fig) || {}, s = (A.job().state && A.job().state.fig) || {}; return JSON.stringify([(((A.job().fill || {}).f || {}).rev || {}).v || '', Object.keys(Object.assign({}, f, s)).sort().map(function (k) { var a = f[k] || {}, b = s[k] || {}, own = !!b.img; return b.img || a.img ? [k, String(b.img || a.img).slice(-200), b.crop || (own ? 0 : a.crop) || 0, b.labels || (own ? 0 : a.labels) || 0] : 0; }).filter(Boolean), photoRows().map(function (r) { return r.slice(0, 2); }), ownPics().map(function (r) { return [r[0], r[1]]; })]); }
     function ownPics() { return META ? A.ownPics(function (p) { return p.dataset.pid || META.wp[p.dataset.wp] || ''; }, function (p) { return p.closest('.sec') ? META.wp[p.closest('.sec').dataset.wp] || '' : ''; }) : []; }
     function photoRows() { return META ? A.photoRows(function (p) { return p.dataset.pid || META.wp[p.dataset.wp] || ''; }) : []; }
+    /* only a part was taken out or put back: nothing more of the kind is likely to follow, so Word gets it soon */
+    function onlyParts() { return figSig() === (next ? next.sig : openSig); }
     function stale() { var o = next ? next.off.slice() : Object.keys(viewOff); return JSON.stringify(offList().slice().sort()) !== JSON.stringify(o.sort()) || figSig() !== (next ? next.sig : openSig); }
     /* parts and pictures are put in by making the copy again, out of sight */
     function check(ms) { if (on && META && editor && ready && stale()) later(ms); }
@@ -995,10 +997,11 @@
         return { el: el, top: r.top === null || !frame ? null : r.top + frame.getBoundingClientRect().top };
       }, function () { return null; });
     }
+    var planned = false; // a new copy is on its way
     function later(ms, must) {
-      clearTimeout(reopenT); if (must) broken = true;
+      clearTimeout(reopenT); planned = true; if (must) broken = true;
       // pictures and parts: Word gets them in one go, once the person has stopped adding them
-      reopenT = setTimeout(function () { if (!on) return; if (!ready || (next && next.going)) { later(900); return; } if (stale() || broken) { broken = false; refresh(); } }, front || must ? ms || 1500 : Math.max(ms || 0, 6000));
+      reopenT = setTimeout(function () { planned = false; if (!on) return; if (!ready || (next && next.going)) { later(900); return; } if (stale() || broken) { broken = false; refresh(); } }, front || must ? ms || 1500 : Math.max(ms || 0, onlyParts() ? 2500 : 3500));
     }
     /* The connection was gone for a while. What the editor did in that time cannot be trusted: a new copy takes the page as it is */
     function reconnect() { if (!on) return; late = 0; if (!ready) { open(true); return; } later(front ? 300 : 1200, true); }
@@ -1010,6 +1013,7 @@
        more, then Word gets a new copy, and that again and again with longer pauses, for as long as it takes. */
     setInterval(function () {
       if (!on || !ready || syncing || !DOC || front || A.offline()) return;
+      if (!next && !planned && stale()) { later(0); return; } // a picture or a part that changed while Word was opening
       if (!behind()) { apartAt = 0; tries = 0; return; }
       var s = apart().join('|'), now = Date.now(); if (!apartAt || s !== sig0) { sig0 = s; apartAt = now; return; }
       if (next && next.going) return; var t = now - apartAt;
@@ -1094,7 +1098,7 @@
       start: function () { if (on) return; on = true; box.hidden = false; box.inert = !front; open(false); },
       stop: function () { on = front = false; box.hidden = true; wantAt = null; page.prepend(bar); bar.hidden = true; close(); openSig = ''; },
       show: function (at) {
-        front = true; box.inert = false; box.appendChild(bar); bar.hidden = true; caret = null; tellFront(); if (ready && stale()) check(60);
+        front = true; touched = Date.now(); box.inert = false; box.appendChild(bar); bar.hidden = true; caret = null; tellFront(); if (ready && stale()) check(60);
         if (!on) { on = true; box.hidden = false; open(false); } else if (!editor && !cover.classList.contains('bad')) { /* still opening */ } else if (cover.classList.contains('bad')) open(true);
         if (ready) { sync().then(sendMenus); return toLine(at); }
         wantAt = at; return Promise.resolve();
@@ -1107,7 +1111,7 @@
         }).then(function (l) { front = false; tellFront(); if (ready) ask('flush').catch(function () {}); box.inert = true; wantAt = null; page.prepend(bar); bar.hidden = true; clearTimeout(hoverT); return l; });
       },
       find: function (id) { if (!META) return null; var w = Object.keys(META.wp).filter(function (k) { return META.wp[k] === id; })[0]; return w === undefined ? null : page.querySelector('[data-wp="' + w + '"]'); },
-      active: function () { return front; }, running: function () { return on; }, isReady: function () { return on && ready; },
+      active: function () { return front; }, /* Word View is in front, but nobody has done anything in it for two minutes */ quiet: function () { return front && ready && Date.now() - touched > 120000; }, running: function () { return on; }, isReady: function () { return on && ready; },
       failed: function () { return cover.classList.contains('bad') ? lastErr : ''; },
       rendered: function (remote) {
         if (!on) return;

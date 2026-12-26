@@ -1940,6 +1940,62 @@ class Engine {
     }
 
     /**
+     * The revision table stands at a fixed height on its page, and with a second issue in it the sentence below it goes to a page
+     * of its own. So with two issues the table starts a little higher and the empty lines around it are closed;
+     * with one issue everything stands as in the template.
+     */
+    public static function roomForIssues(Docx $m, Docx $tpl, int $issues): void {
+        $said = static fn (\DOMElement $c): string => trim(implode('', array_map(static fn ($t) => $t->textContent, Docx::all($c, 't'))));
+        $find = static function (Docx $d) use ($said): array {
+            foreach (Docx::kids($d->body(), 'tbl') as $t) {
+                $c = Docx::kids(Docx::kids($t, 'tr')[0] ?? null, 'tc');
+                $at = Docx::kid(Docx::kid($t, 'tblPr'), 'tblpPr');
+                if ($at && count($c) > 2 && stripos($said($c[0]), 'Date') !== false && stripos($said($c[1]), 'Rev') === 0) {
+                    $gaps = [];
+                    for ($p = $t->previousSibling, $k = 0; $p && $k < 4; $p = $p->previousSibling) {
+                        if (Docx::is($p, 'p')) {
+                            $k++;
+                            if (trim(Para::text($p)) === '' && !Docx::all($p, 'br') && !Docx::all($p, 'drawing') && !Docx::all($p, 'sectPr')) {
+                                $gaps[] = $p;
+                            } elseif (str_contains(Para::text($p), '©')) {
+                                $gaps[] = $p;
+                            }
+                        }
+                    }
+                    return [$at, $gaps];
+                }
+            }
+            return [null, []];
+        };
+        [$at, $gaps] = $find($m);
+        [$at0, $gaps0] = $find($tpl);
+        $y0 = $at0 ? (int)$at0->getAttributeNS(Docx::W, 'tblpY') : 0;
+        if (!$at || $y0 < 2000 || (int)$at->getAttributeNS(Docx::W, 'tblpY') === ($y = $issues > 1 ? $y0 - 500 : $y0)) {
+            return;
+        }
+        $at->setAttributeNS(Docx::W, 'w:tblpY', (string)$y);
+        foreach (count($gaps) === count($gaps0) ? $gaps : [] as $i => $gap) {
+            $pr = Docx::kid($gap, 'pPr');
+            $new = ($pr0 = Docx::kid($gaps0[$i], 'pPr')) ? $gap->ownerDocument->importNode($pr0, true) : null;
+            if (!$new) {
+                continue;
+            }
+            if ($issues > 1) {
+                $sp = Docx::kid($new, 'spacing') ?? $new->ownerDocument->createElementNS(Docx::W, 'w:spacing');
+                foreach (trim(Para::text($gap)) === '' ? ['before' => '0', 'after' => '0', 'line' => '20', 'lineRule' => 'exact'] : ['after' => '0'] as $k => $v) {
+                    $sp->setAttributeNS(Docx::W, 'w:' . $k, $v);
+                }
+                if (!$sp->parentNode) {
+                    $st = Docx::kid($new, 'pStyle');
+                    $new->insertBefore($sp, $st ? $st->nextSibling : $new->firstChild);
+                }
+            }
+            $pr ? $gap->replaceChild($new, $pr) : $gap->insertBefore($new, $gap->firstChild);
+        }
+        $m->touch('word/document.xml');
+    }
+
+    /**
      * The revision table as the page shows it: the date of an issue that is out stands still, and every issue by the same
      * author shows him the same way.
      * As many rows as the page has: what undo put back or took out is not left to the editor.
@@ -2013,6 +2069,13 @@ class Engine {
                             Docx::setPid($n, Docx::newPid());
                         }
                         $tc[2]->appendChild($n);
+                    }
+                    // the empty lines above and below the author only in the first row: the room on this page is short
+                    $ps = Docx::kids($tc[2], 'p');
+                    foreach ([$ps[0] ?? null, end($ps) ?: null] as $q) {
+                        if ($q && $q->parentNode && trim(Para::text($q)) === '' && count(Docx::kids($tc[2], 'p')) > 1 && ($q !== end($ps) || count($ps) > 1)) {
+                            Docx::drop($q);
+                        }
                     }
                 }
                 $m->touch('word/document.xml');

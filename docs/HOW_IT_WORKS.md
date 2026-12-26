@@ -1,4 +1,4 @@
-# The Nextcloud apps, part by part (v9.15.0)
+# The Nextcloud apps, part by part (v9.16.0)
 
 For whoever changes the apps. Installing is in the README.
 
@@ -59,6 +59,8 @@ Line classes on the page: `n n2 n3` numbered, `u` plain, `bl` bullet, `al` with 
 
 **From 9.15.0.** A window that gets the Word file while its page is older than the job fetches the job first (`startWord`), also when that has to wait for the photographs window. At a download `Engine::truth()` puts every place of a linked detail right by the page (cover, headers, footers, text) before the lines are compared, so such a line needs no second try. `groups.parts` says which lines stand in which part now; `Engine::sections()` uses it, so a part can be taken out when all of the template's lines are gone. `Engine::breaks()` puts page breaks behind the last words and drops empty pages after the last picture. The same merge rules exist twice, in `strata-sync.js` (`value`) and `Together::merge`: change both. Job numbers are counted in the app setting `last_job_<year>`, never from the jobs that are left.
 
+**From 9.16.0.** Originals of photographs wait in IndexedDB (`strata-photographs`, 30 days) until they are up; `OB.resume()` sends what was cut off when the job is opened again. A window with Word View in front counts as busy only for two minutes after the last thing done in it (`WV.quiet()`), then it hands the Word file over. `Engine::roomForIssues()` makes room for a second issue in the revision table, in the download only, and measures from the template.
+
 ### 1.4 Pictures: light and good
 Pictures are kept twice: 1,100 pixels for the page and the editor, up to 2,600 for the report. The download puts the good copy in (`Engine::crisp`): cut to the part that shows, 300 dots per inch, JPG. A photograph always fills the height of its row (5,670 twips in the template) and never changes it. Captions are held at two lines, measured in Segoe UI at the width of the cell.
 
@@ -110,7 +112,7 @@ Never against the live site.
 | `tests/word/together.py` | Bad internet, a window closed with unsaved work, several people typing at once, handing over the Word file, the Analysis Module writing meanwhile, a deleted job. `ROUNDS` and `PEOPLE` say how long and with how many | same as below |
 | `tests/unit/sync_test.py` | How two versions of a job are put together, in a browser but without a server | nothing |
 | `tests/word/one_person.py` | 38 checks of what went wrong for one person in ten real reports | same as below |
-| `tests/word/second_round.py` | 36 checks of what the second rebuilding of the reports turned up | same as below |
+| `tests/word/second_round.py` | 39 checks of what the second rebuilding of the reports turned up | same as below |
 | `tests/word/pictures.py` | Pictures moved, cut and pasted, Appendix C, two people with photographs, two downloads at once | same as below |
 | `tests/word/everyday.py` | 47 checks of a normal working day: undo, pasting, lists, looks reaching Word, pictures in the text, choices, addresses, search, emails | same as below |
 | `tests/word/appendices.py` | 31 checks: unused photo slots, one and several drawings, Appendix C with Document Review, up to the downloaded file | same as below |

@@ -688,6 +688,7 @@
       var back = bringBack();
       renderWorkspace(false);
       if (back) { scheduleSave(); toast('Work that had not been saved yet is back in this job'); }
+      setTimeout(function () { if (PH && CUR_JOB === job) PH.resume(); }, 4000);
       startPoll(); // the first answer also says whether this window looks after the Word file
       var pop = $('#btn-popout');
       if (pop) pop.href = (window.OC && OC.generateUrl) ? OC.generateUrl('/apps/strata/job/' + encodeURIComponent(job.id) + '?standalone=1') : ('?standalone=1');
@@ -1450,6 +1451,18 @@
     var a = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement, p = a.closest('p'); if (!p || p.closest('table,figure') || p.parentElement !== ed || $('.wimg', p) || $$('p,h3', ed).filter(function (x) { return !x.closest('table,.cut'); }).length < 2) return;
     var w = document.createRange(); w.selectNodeContents(p); if (cleanText(r.toString()) !== cleanText(p.textContent)) return;
     e.preventDefault(); pushUndo(true); var nx = p.nextElementSibling, pv = p.previousElementSibling; p.remove(); var g = document.createRange(), to = nx && /^(P|H3)$/.test(nx.tagName) ? nx : pv; if (to) { g.selectNodeContents(to); g.collapse(to === nx); q.removeAllRanges(); q.addRange(g); } saveEd(ed); GROUP = null;
+  });
+  /* a whole numbered line emptied with Backspace, to type something else, and then left empty: its number does not stay behind */
+  var EMPTIED = null;
+  pageEl.addEventListener('beforeinput', function (e) {
+    if (!/^delete(ContentBackward|ByCut)$/.test(e.inputType)) return; var q = window.getSelection(); if (!q.rangeCount || q.isCollapsed) return;
+    var el = q.getRangeAt(0).startContainer, p = (el.nodeType === 1 ? el : el.parentElement).closest('.sec .ed p'); if (!p || p.closest('table,figure') || !/\b(n|n2|n3|bl|al)\b/.test(p.className) || cleanText(q.toString()) !== cleanText(p.textContent)) return;
+    EMPTIED = p;
+  }, true);
+  document.addEventListener('selectionchange', function () {
+    var p = EMPTIED; if (!p) return; if (!p.isConnected || cleanText(p.textContent)) { if (!p.isConnected || EMPTIED.dataset.gone) EMPTIED = null; return; }
+    var q = window.getSelection(), n = q.rangeCount && q.anchorNode; if (n && (p === n || p.contains(n))) return; var ed = p.closest('.ed[contenteditable="true"]'); EMPTIED = null;
+    if (!ed || n && n.nodeType === 1 && n.classList.contains('ed') || $$('p,h3', ed).length < 2) return; p.remove(); saveEd(ed);
   });
   function saveEd(ed) { CUR_JOB.blocks = CUR_JOB.blocks || {}; CUR_JOB.blocks[ed.dataset.k] = ed.innerHTML; updateCounts(); scheduleSave(); }
   /* the firm's letters stand in front of the job number already */
@@ -2251,7 +2264,7 @@
   function beat(what) {
     if (!CUR_JOB || CUR_JOB.gone) return Promise.resolve(null); if (BEATING && !what) return BEATING;
     var id = CUR_JOB.id, d = what || '', docs = BEATS++ % 6 === 5;
-    return BEATING = api('GET', '/jobs/' + encodeURIComponent(id) + '/version?win=' + WIN + '&at=' + encodeURIComponent(myLine()) + '&front=' + (WV && WV.active() ? 1 : BUSY ? 2 : 0) + (docs ? '&docs=1' : '') + (d ? '&do=' + d : '')).then(function (v) {
+    return BEATING = api('GET', '/jobs/' + encodeURIComponent(id) + '/version?win=' + WIN + '&at=' + encodeURIComponent(myLine()) + '&front=' + (WV && WV.active() && !WV.quiet() ? 1 : BUSY ? 2 : 0) + (docs ? '&docs=1' : '') + (d ? '&do=' + d : '')).then(function (v) {
       BEATING = false; if (!CUR_JOB || CUR_JOB.id !== id) return null;
       if (OFF_AT) { lineUp(); saveNow(); }
       hold(v.people || []);
@@ -2268,6 +2281,7 @@
   }
   /* another window needs the Word file: everything typed goes in, then it gets it */
   function handOver() {
+    if (WV && WV.active()) { if (!WV.quiet()) return; HANDING = true; setView(false).then(function () { HANDING = false; toast('Simplified View is back: a colleague needs the Word file'); handOver(); }, function () { HANDING = false; }); return; }
     HANDING = true; var end = function () { HANDING = false; if (!CUR_JOB || (WV && WV.active())) return; WV.stop(); LEAD = false; beat('give'); };
     Promise.race([WV.settle(), wait(9000)]).then(end, end);
   }
@@ -2281,7 +2295,7 @@
   }
   function getLead() {
     if (LEAD) return Promise.resolve(); if (WISH) return WISH; var t0 = WISH_T = Date.now(), said = false;
-    var go = function () { return beat('want').then(function (v) { if (LEAD) return null; if (v && v.busy) throw new Error(v.busy + ' is working in Word View. Ask ' + v.busy.split(' ')[0] + ' to go back to Simplified View first.'); if (!v && Date.now() - t0 > 4000 || Date.now() - WISH_T > 40000) throw new Error('No connection to the Word file. Try again in a moment.'); if (!said && Date.now() - t0 > 900) { said = true; toast('Getting the Word file from the other window…'); } return wait(800).then(go); }); };
+    var go = function () { return beat('want').then(function (v) { if (LEAD) return null; if (v && v.busy) throw new Error(v.busy + ' is working in Word View. Ask ' + v.busy.split(' ')[0] + ' to go back to Simplified View first. After two minutes without typing it goes by itself.'); if (!v && Date.now() - t0 > 4000 || Date.now() - WISH_T > 40000) throw new Error('No connection to the Word file. Try again in a moment.'); if (!said && Date.now() - t0 > 900) { said = true; toast('Getting the Word file from the other window…'); } return wait(800).then(go); }); };
     WISH = go(); WISH.then(function () { WISH = null; }, function () { WISH = null; }); return WISH;
   }
   /* the line somebody else is typing in is theirs for that moment. Marked with a style of its own, so nothing of it is saved in the text */
@@ -2490,7 +2504,7 @@
     whenWord(function () {
       return WV.finish('review').then(function (r) {
         $('#ws-status').textContent = 'Synced'; var el = $('#rv-own'); if (!el) return;
-        var gaps = (PH ? PH.missing() : []).filter(function (t) { return !/no picture|no caption|is not filled in$/.test(t); }).map(function (t) { var f = /^Figure\s*(\d+)/.exec(t); return { level: 'fix', where: /is not complete: /.test(t) ? 'Cover' : '', what: (f || /^The drawing/.test(t) ? 'No picture yet: ' : '') + t, go: f ? 'figure[data-fig="fig' + f[1] + '"]' : /^The drawing/.test(t) ? 'p.drawhere' : /is not complete: /.test(t) ? '.cover .v[data-f="' + (/^The job/.test(t) ? 'project_no' : /^The addr/.test(t) ? 'address' : 'client') + '"]' : '.ph-open' }; });
+        var gaps = (PH ? PH.missing() : []).filter(function (t) { return !/no picture|no caption|is not filled in$/.test(t); }).map(function (t) { var f = /^Figure\s*(\d+)/.exec(t); return { level: 'fix', where: /is not complete: |looks too short: /.test(t) ? 'Cover' : '', what: (f || /^The drawing/.test(t) ? 'No picture yet: ' : '') + t, go: f ? 'figure[data-fig="fig' + f[1] + '"]' : /^The drawing/.test(t) ? 'p.drawhere' : /is not complete: |looks too short: /.test(t) ? '.cover .v[data-f="' + (/^The job/.test(t) ? 'project_no' : /^The addr/.test(t) ? 'address' : 'client') + '"]' : '.ph-open' }; });
         el.outerHTML = '<h3>Checked by Strata</h3>' + (r.notes || []).map(function (t) { return '<p class="st-sub">' + esc(t) + '</p>'; }).join('') + (both(r.checks.concat(gaps)) || '<p>Nothing left over, missing or out of place.</p>');
       }, function (e) { $('#ws-status').textContent = 'Not finished'; var el = $('#rv-own'); if (el) el.textContent = e.message; });
     }, 'Reading the finished report…', function (m) { var el = $('#rv-own'); if (el) el.textContent = m; });

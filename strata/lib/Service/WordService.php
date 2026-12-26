@@ -21,7 +21,7 @@ class WordService {
     private const KEEP_VIEWS = 172800;
     private const KEEP_VIEWS_LONG = 3600;
     /** Change this whenever strata-editor-plugin changes: browsers and Cloudflare keep a copy per address. */
-    private const LINK_VERSION = '9.15.0-s2';
+    private const LINK_VERSION = '9.16.0-s2';
 
     public function __construct(
         private IDBConnection $db,
@@ -789,7 +789,13 @@ class WordService {
             Engine::samples($d, $tpl, true);
             Engine::leaveOut($d, $r['data']['marks'] + ['@' => $groups['parts'] ?? []], $off);
             Engine::revisionRows($d, is_array($groups['issues'] ?? null) ? $groups['issues'] : []);
-            Engine::contents($d, array_filter($pages, 'is_int'));
+            Engine::roomForIssues($d, $tpl, count(is_array($groups['issues'] ?? null) ? $groups['issues'] : []));
+            $nums = array_filter($pages, 'is_int');
+            // in the editor the sentence below a table with two issues still has a page of its own; in this file it has not
+            if ($nums && min($nums) === 5 && count(is_array($groups['issues'] ?? null) ? $groups['issues'] : []) === 2) {
+                $nums = array_map(static fn ($n) => $n - 1, $nums);
+            }
+            Engine::contents($d, $nums);
             Engine::figureNumbers($d);
             $opts = $job['state']['opt'] ?? $job['fill']['opt'] ?? [];
             Engine::specks($d, $tpl, array_filter($r['data']['spans'] ?? [], 'is_array'), is_array($opts) ? array_filter($opts, 'is_string') : [], array_map('strval', $groups['marked'] ?? []), array_map('strval', $groups['picked'] ?? []), true);

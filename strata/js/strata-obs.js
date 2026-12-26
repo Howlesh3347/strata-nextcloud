@@ -13,7 +13,7 @@
     function note(t) { if (!win || closing) { A.toast(t); return; } var n = document.createElement('div'); n.className = 'ob-undo ob-note'; n.setAttribute('role', 'status'); n.textContent = t; $$('.ob-note', win).forEach(function (o) { o.remove(); }); win.appendChild(n); setTimeout(function () { n.remove(); }, Math.max(4500, 1500 + 60 * t.length)); }
     function id() { return Math.random().toString(36).slice(2, 9); }
     function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
-    function dot(s) { s = clean(s); return !s || /[.!?]$/.test(s) ? s : s + '.'; }
+    function dot(s) { s = clean(s); return !s || /[.!?)]$/.test(s) ? s : s + '.'; }
     function model() { var s = A.job().state, m = s.pho; if (!m || Array.isArray(m) || !m.list) m = { docs: [], ph: [], list: [], view: {}, on: '' }; if (!m.view || Array.isArray(m.view)) m.view = {}; return m; }
     /* Ctrl+Z in the window: the observations, their photographs, captions, zoom and marks, step by step */
     var past = [], ahead = [], lastS = '', lastT = 0, lastF = null, lastPh = null;
@@ -94,6 +94,22 @@
       }, function () { throw new Error('“' + name + '” is not a picture the browser can open' + (/\.hei[cf]$/i.test(name) ? '. Save iPhone HEIC photos as JPG first.' : '.')); });
     }
     function url(p) { return (local[p.id] && local[p.id].url) || p.lo || p.img; }
+    /* The originals wait on this computer until they are saved: closing the page in the middle does not lose the good copy */
+    var DB = null, DAY = 864e5;
+    function shelf(mode, fn) {
+      DB = DB || new Promise(function (ok, no) { try { var r = global.indexedDB.open('strata-photographs', 1); r.onupgradeneeded = function () { r.result.createObjectStore('p'); }; r.onsuccess = function () { ok(r.result); }; r.onerror = no; } catch (e) { no(e); } });
+      return DB.then(function (d) { return new Promise(function (ok, no) { var t = d.transaction('p', mode), v = fn(t.objectStore('p')); t.oncomplete = function () { ok(v && 'result' in v ? v.result : null); }; t.onerror = t.onabort = no; }); }).catch(function () { return null; });
+    }
+    function shelve(p, l) { shelf('readwrite', function (s) { s.put({ t: Date.now(), full: l.full, lo: l.lo }, jobId + '/' + p.id); }); }
+    function unshelve(job, id) { shelf('readwrite', function (s) { s.delete(job + '/' + id); }); }
+    /* photographs of this job that did not get all the way up: they go on from here, without being added again */
+    function cut() { return (((A.job() || {}).state || {}).pho || {}).ph ? A.job().state.pho.ph.filter(function (p) { return (!p.img || !p.lo) && !local[p.id]; }) : []; }
+    function goOn(p) { var l = local[p.id]; if (l && !p.lo) send(p, 'lo'); if (l && l.full && !p.img) send(p, 'full'); }
+    function resume() {
+      var job = jobId, l = M.ph.filter(function (p) { return (!p.img || !p.lo) && !local[p.id]; }), n = 0;
+      shelf('readwrite', function (s) { var c = s.openCursor(); c.onsuccess = function () { var x = c.result; if (!x) return; if (Date.now() - x.value.t > 30 * DAY) x.delete(); x.continue(); }; });
+      return Promise.all(l.map(function (p) { return shelf('readonly', function (s) { return s.get(job + '/' + p.id); }).then(function (v) { if (!v || !v.full || !v.full.blob || jobId !== job || local[p.id]) return; n++; local[p.id] = { url: URL.createObjectURL(v.lo.blob), full: v.full, lo: v.lo }; }); })).then(function () { return n; });
+    }
     /* going up: the light ones first, then the originals of photographs in use, then the rest */
     var queue = [], busy = 0, jobs = {}, down = false;
     function send(p, what) {
@@ -116,7 +132,7 @@
         // without a connection it waits for one: a photograph is never given up because of that
         .catch(function (e) { if (e.off) down = true; else if (++tries > 3) throw e; said(); return new Promise(function (ok) { setTimeout(ok, e.off ? 4000 : 1500 * tries); }).then(go); }); })()
       .then(function (u) {
-        down = false; j.p[j.what === 'lo' ? 'lo' : 'img'] = u.url; if (j.what === 'full') delete l.full; busy--; j.ok(); if (mm === M) keep(); pump();
+        down = false; j.p[j.what === 'lo' ? 'lo' : 'img'] = u.url; if (j.what === 'full') { delete l.full; unshelve(job, j.p.id); } busy--; j.ok(); if (mm === M) keep(); pump();
       }, function (e) { busy--; delete jobs[j.p.id + j.what]; j.no(e); note('A photograph could not be saved: ' + e.message); pump(); });
     }
     function said() { var s = win && $('.ob-say', win); if (s && !closing) { var n = queue.length + busy; s.textContent = work ? work : n && down ? 'No connection. ' + n + (n === 1 ? ' picture waits' : ' pictures wait') + ' for it' : n ? 'Saving ' + n + (n === 1 ? ' picture' : ' pictures') : ''; } }
@@ -136,9 +152,9 @@
               if (!z || !M) return;
               // one of which only the small copy had arrived: this is the good one for it
               var half = M.ph.filter(function (q) { return !q.img && !(local[q.id] && local[q.id].full) && q.n === f.name && Math.abs(q.w / q.h - z.full.w / z.full.h) < 0.01; })[0];
-              if (half) { local[half.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo }; if (!half.lo) send(half, 'lo'); send(half, 'full'); added.push(half); return; }
+              if (half) { local[half.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo }; shelve(half, local[half.id]); if (!half.lo) send(half, 'lo'); send(half, 'full'); added.push(half); return; }
               var p = { id: id() + id().slice(0, 3), n: f.name, d: d.doc || '', w: z.full.w, h: z.full.h, img: '', lo: '' };
-              local[p.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo }; M.ph.push(p); added.push(p); send(p, 'lo'); send(p, 'full');
+              local[p.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo }; shelve(p, local[p.id]); M.ph.push(p); added.push(p); send(p, 'lo'); send(p, 'full');
               if (into) into.p.push({ k: id(), ph: p.id, crop: fit(p), m: [] });
               if (win && !$('.ob-src', win)) { drawThumbs(); if (!V || !rec(V.ph)) show(p.id); if (into) drawSlots(); }
             }, function (e) { bad.push(e.message); });
@@ -280,7 +296,7 @@
       }).then(function (b) { return prep(b, p.n); }).then(function (z) {
         // a turned photograph is a new picture everywhere it is used; its crop starts again, its marks turn along
         var zf = z.full.w / (p.h || z.full.w), turned = function (m) { return (m || []).map(function (L0) { var L = JSON.parse(JSON.stringify(L0)); [['x', 'y'], ['ax', 'ay'], ['cx', 'cy']].forEach(function (a) { if (L[a[0]] == null || L[a[1]] == null) return; var x0 = L[a[0]]; L[a[0]] = ((p.h || 0) - L[a[1]]) * zf; L[a[1]] = x0 * zf; }); if (L.w != null && L.h != null && L.t !== 'tag') { var w0 = L.w; L.w = L.h * zf; L.h = w0 * zf; } return L; }); };
-        var q = { tf: p.id, o: { id: p.id, n: p.n, d: p.d, w: p.w, h: p.h, img: p.img, lo: p.lo }, id: id() + id().slice(0, 3), n: p.n, d: p.d, w: z.full.w, h: z.full.h, img: '', lo: '' }; local[q.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo };
+        var q = { tf: p.id, o: { id: p.id, n: p.n, d: p.d, w: p.w, h: p.h, img: p.img, lo: p.lo }, id: id() + id().slice(0, 3), n: p.n, d: p.d, w: z.full.w, h: z.full.h, img: '', lo: '' }; local[q.id] = { url: URL.createObjectURL(z.lo.blob), full: z.full, lo: z.lo }; shelve(q, local[q.id]);
         var only1 = V.k && every().filter(function (f) { return f.x.ph === p.id; }).length > 1 ? V.k : '';
         M.ph.splice(M.ph.indexOf(p) + (only1 ? 1 : 0), only1 ? 0 : 1, q); every().forEach(function (f) { if (only1 && f.x.k === only1) delete f.x.same; if (f.x.ph === p.id && (!only1 || f.x.k === only1)) { f.x.b = [f.x.crop, f.x.m]; f.x.ph = q.id; f.x.crop = fit(q); f.x.m = turned(f.x.m); } }); TURNS[q.id] = p.id; if (!only1) delete M.view[p.id]; send(q, 'lo'); send(q, 'full'); keep();
         var k = V.k; win.classList.remove('busy'); turning = false; draw1(); show(q.id, k); if (again2) { again2--; turn(); }
@@ -413,6 +429,7 @@
     function open(o) {
       o = o || {}; if (win || !A.job()) { return; }
       if (jobId !== A.job().id) { jobId = A.job().id; local = {}; jobs = {}; queue = []; }
+      if (!o.back && cut().length) { M = A.job().state.pho; resume().then(function () { open(Object.assign({}, o, { back: 1 })); setTimeout(function () { if (M) M.ph.forEach(goOn); }, 300); }); return; }
       PHO0 = JSON.stringify(A.job().state.pho || null); M = model();
       // turned, but the page was closed before the turned picture was sent: the one from before the turn is there
       M.ph.forEach(function (p, i) { if (p.lo || p.img || local[p.id] || !p.o || !(p.o.lo || p.o.img)) return; var had = M.ph.some(function (x) { return x.id === p.o.id; }); if (had) p.drop = 1; else M.ph[i] = p.o; every().forEach(function (f) { if (f.x.ph === p.id) { f.x.ph = p.o.id; if (f.x.b) { f.x.crop = f.x.b[0]; f.x.m = f.x.b[1]; } } }); }); M.ph = M.ph.filter(function (p) { return !p.drop; });
@@ -604,9 +621,21 @@
       if (hit) { H.changed(hit); A.save(); }
     }
     var followT = 0; page.addEventListener('input', function (e) { if (!e.target.closest || !e.target.closest('.ed[data-k="obs"]')) return; clearTimeout(followT); followT = setTimeout(follow, 700); });
-    return { follow: follow, open: open, face: face, fit: fit, lines: lines, pending: function () { return placing || queue.length + busy > 0 || !!saveT; }, isOpen: function () { return !!win; },
+    var api0; return api0 = { follow: follow, open: open, face: face, fit: fit, lines: lines, pending: function () { return placing || queue.length + busy > 0 || !!saveT; }, isOpen: function () { return !!win; },
       /* the photograph that belongs in row i of the appendix */
       at: function (i) { if (!A.job() || !A.job().state.pho) return null; M = win ? M : model(); var q = flat()[i], p = q && rec(q.x.ph); return p ? { img: p.img || p.lo, lo: p.lo || p.img, w: p.w, h: p.h, name: p.n, crop: q.x.crop || fit(p), labels: q.x.m || [], pl: q.x.k } : null; },
+      /* a job is opened: photographs that were cut off last time go up now, and the report gets the good ones */
+      resume: function () {
+        if (win || !A.job() || A.job().gone) return; if (jobId !== A.job().id) { jobId = A.job().id; local = {}; jobs = {}; queue = []; }
+        var job = jobId, l = cut(); if (!l.length) return; M = A.job().state.pho;
+        resume().then(function (n) {
+          if (!n || win || !A.job() || A.job().id !== job) return; var mine = l.filter(function (p) { return local[p.id]; }); A.toast((n === 1 ? 'One photograph was' : n + ' photographs were') + ' cut off last time. Saving goes on now');
+          mine.forEach(goOn); Promise.all(mine.map(function (p) { return Promise.all([jobs[p.id + 'lo'], jobs[p.id + 'full']]); })).then(function () {
+            if (win || !A.job() || A.job().id !== job) return; var now = {}; mine.forEach(function (p) { now[p.id] = p; });
+            (A.job().state.pho.ph || []).forEach(function (p) { var q = now[p.id]; if (q) { p.img = p.img || q.img; p.lo = p.lo || q.lo; } }); A.save(); if (A.job().state.pho.applied) api0.again(); A.toast((n === 1 ? 'The photograph is' : 'The ' + n + ' photographs are') + ' saved now');
+          }, function () {});
+        });
+      },
       /* two people changed the photographs: the report is made again from both */
       again: function () { if (win || !A.job() || !A.job().state.pho || !A.job().state.pho.applied) return; jobId = A.job().id; M = model(); quiet = true;
         // lines reworded in the report count; one that went missing while two versions were put together comes back
